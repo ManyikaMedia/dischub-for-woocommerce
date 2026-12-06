@@ -3,6 +3,23 @@
  */
 
 /* Scoped Classic Checkout & Order-Pay Radio Alignment */
+.payment_box.payment_method_dischub,
+.payment_box.payment_method_dischub ul,
+.payment_box.payment_method_dischub li,
+.dischub-checkout-form,
+.dischub-checkout-form ul,
+.dischub-checkout-form li {
+	list-style: none !important;
+	list-style-type: none !important;
+}
+
+.payment_box.payment_method_dischub::before,
+.payment_box.payment_method_dischub > p::before,
+.dischub-checkout-form::before {
+	display: none !important;
+	content: none !important;
+}
+
 .dischub-checkout-form {
 	margin-top: 10px;
 }

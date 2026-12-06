@@ -4,7 +4,7 @@ Tags: woocommerce, payment gateway, zimbabwe, ecocash, innbucks
 Requires at least: 6.5
 Tested up to: 7.1
 Requires PHP: 8.1
-Stable tag: 1.1.0
+Stable tag: 1.1.1
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -69,6 +69,10 @@ Yes, the plugin declares full compatibility with HPOS custom order tables.
 4. On-site payment confirmation and real-time approval status on the Thank You page.
 
 == Changelog ==
+
+= 1.1.1 =
+* Fixed Classic Checkout tab freeze ("Page Unresponsive") in `dischub-checkout.js` by replacing class observation with WooCommerce's native `checkout_place_order_dischub`, `checkout_error`, and `updated_checkout` events.
+* Suppressed stray theme list markers / `::before` bullets inside `.payment_box.payment_method_dischub` and `.dischub-checkout-form`.
 
 = 1.1.0 =
 * Moved waiting and real-time polling screen to WooCommerce's order-pay receipt page (`woocommerce_receipt_dischub`) and kept Thank You (`order-received`) clean until paid.

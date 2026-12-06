@@ -323,7 +323,7 @@ class WC_Gateway_Dischub extends WC_Payment_Gateway {
 			wp_enqueue_script(
 				'dischub-checkout-js',
 				DISCHUB_WC_URL . 'assets/js/dischub-checkout.js',
-				array(),
+				array( 'jquery' ),
 				DISCHUB_WC_VERSION,
 				true
 			);

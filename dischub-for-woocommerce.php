@@ -3,7 +3,7 @@
  * Plugin Name:        DiscHub for WooCommerce
  * Plugin URI:         https://github.com/ManyikaMedia/dischub-for-woocommerce
  * Description:        Accept EcoCash and InnBucks payments seamlessly via DiscHub Payment Gateway on WooCommerce.
- * Version:            1.1.0
+ * Version:            1.1.1
  * Author:             Manyika Media
  * Author URI:         https://manyikamedia.co.zw
  * License:            GPLv2 or later
@@ -24,7 +24,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 // Global Plugin Constants.
-define( 'DISCHUB_WC_VERSION', '1.1.0' );
+define( 'DISCHUB_WC_VERSION', '1.1.1' );
 define( 'DISCHUB_WC_FILE', __FILE__ );
 define( 'DISCHUB_WC_PATH', plugin_dir_path( __FILE__ ) );
 define( 'DISCHUB_WC_URL', plugin_dir_url( __FILE__ ) );

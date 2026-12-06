@@ -1,6 +1,7 @@
 /**
  * DiscHub Checkout Processing Feedback
  * Shows an inline spinner and method-specific label on #place_order during DiscHub API initialization.
+ * Uses WooCommerce's native event-driven lifecycle hooks.
  */
 
 ( function() {
@@ -17,6 +18,7 @@
 
 		let savedButtonState = null;
 		let isSubmitting = false;
+		let abortCheckTimer = null;
 
 		function isDischubSelected( root ) {
 			const scope = root || document;
@@ -103,7 +105,7 @@
 
 			btn.classList.add( 'dischub-btn-processing' );
 			btn.setAttribute( 'aria-busy', 'true' );
-			if ( form ) {
+			if ( form && ! form.classList.contains( 'dischub-checkout-processing' ) ) {
 				form.classList.add( 'dischub-checkout-processing' );
 			}
 
@@ -121,7 +123,12 @@
 		function restoreButton( form ) {
 			isSubmitting = false;
 
-			if ( form ) {
+			if ( abortCheckTimer ) {
+				clearTimeout( abortCheckTimer );
+				abortCheckTimer = null;
+			}
+
+			if ( form && form.classList.contains( 'dischub-checkout-processing' ) ) {
 				form.classList.remove( 'dischub-checkout-processing' );
 			}
 
@@ -156,34 +163,32 @@
 
 		const checkoutForm = document.querySelector( 'form.checkout' );
 		const orderReviewForm = document.querySelector( 'form#order_review' );
-		let activeForm = checkoutForm || orderReviewForm || null;
+		const activeForm = checkoutForm || orderReviewForm || null;
 
-		if ( checkoutForm ) {
-			const observer = new MutationObserver( function() {
-				if ( checkoutForm.classList.contains( 'processing' ) ) {
-					if ( isDischubSelected( checkoutForm ) ) {
-						setButtonProcessing( checkoutForm, false );
-					}
-				} else {
-					restoreButton( checkoutForm );
+		if ( checkoutForm && window.jQuery ) {
+			window.jQuery( checkoutForm ).on( 'checkout_place_order_dischub', function() {
+				if ( ! isDischubSelected( checkoutForm ) ) {
+					return true;
 				}
-			} );
 
-			observer.observe( checkoutForm, {
-				attributes: true,
-				attributeFilter: [ 'class' ],
-			} );
+				setButtonProcessing( checkoutForm, false );
 
-			if ( window.jQuery ) {
-				window.jQuery( document.body ).on( 'checkout_error', function() {
-					restoreButton( checkoutForm );
-				} );
-				window.jQuery( document.body ).on( 'updated_checkout', function() {
+				if ( abortCheckTimer ) {
+					clearTimeout( abortCheckTimer );
+				}
+				abortCheckTimer = setTimeout( function() {
+					abortCheckTimer = null;
 					if ( ! checkoutForm.classList.contains( 'processing' ) ) {
 						restoreButton( checkoutForm );
 					}
-				} );
-			}
+				}, 100 );
+
+				return true;
+			} );
+
+			window.jQuery( document.body ).on( 'checkout_error updated_checkout', function() {
+				restoreButton( checkoutForm );
+			} );
 		}
 
 		if ( orderReviewForm && orderReviewForm !== checkoutForm ) {
