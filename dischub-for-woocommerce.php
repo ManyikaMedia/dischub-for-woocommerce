@@ -211,6 +211,9 @@ function dischub_wc_ajax_poll_order_status() {
 
 	// Short-circuit if order has already reached a finalized or held state.
 	if ( $order->is_paid() ) {
+		if ( function_exists( 'WC' ) && WC()->cart && ! WC()->cart->is_empty() ) {
+			WC()->cart->empty_cart();
+		}
 		wp_send_json_success(
 			array(
 				'status'       => 'success',
@@ -242,6 +245,9 @@ function dischub_wc_ajax_poll_order_status() {
 	$cache_key     = 'dischub_poll_cache_' . $order_id;
 	$cached_result = get_transient( $cache_key );
 	if ( is_array( $cached_result ) && isset( $cached_result['status'] ) ) {
+		if ( 'success' === $cached_result['status'] && function_exists( 'WC' ) && WC()->cart && ! WC()->cart->is_empty() ) {
+			WC()->cart->empty_cart();
+		}
 		wp_send_json_success( $cached_result );
 	}
 
@@ -280,6 +286,9 @@ function dischub_wc_ajax_poll_order_status() {
 		if ( $refreshed_order instanceof WC_Order ) {
 			if ( $refreshed_order->is_paid() ) {
 				$response_status = 'success';
+				if ( function_exists( 'WC' ) && WC()->cart && ! WC()->cart->is_empty() ) {
+					WC()->cart->empty_cart();
+				}
 			} elseif ( $refreshed_order->has_status( 'on-hold' ) ) {
 				$response_status = 'on-hold';
 			} elseif ( $refreshed_order->has_status( array( 'failed', 'cancelled' ) ) ) {

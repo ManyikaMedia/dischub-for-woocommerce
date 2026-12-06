@@ -17,8 +17,8 @@
 				verifying: 'Verifying payment with DiscHub...',
 				verifyingBtn: 'Verifying with DiscHub...',
 				manualCheckBtn: "I've Approved on My Phone - Check Status Now",
-				confirmed: 'Payment Confirmed! Finalizing your order...',
-				onHold: 'Payment received and placed on hold for verification. Reloading...',
+				confirmed: 'Payment Confirmed! Redirecting to your order confirmation...',
+				onHold: 'Payment received and placed on hold for verification. Redirecting...',
 				failed: 'Payment Failed or Timed Out. Please try again.',
 				failedWithReason: 'Payment Failed: %s',
 				retryBtn: 'Try Paying Again',
@@ -34,7 +34,8 @@
 		const orderKey = config.orderKey || widget.dataset.orderKey;
 		const nonce = config.nonce || widget.dataset.nonce;
 		const ajaxUrl = config.ajaxUrl || widget.dataset.ajaxUrl;
-		const retryUrl = config.retryUrl || widget.dataset.retryUrl;
+		const returnUrl = config.returnUrl || widget.dataset.returnUrl || '';
+		const payUrl = config.payUrl || widget.dataset.payUrl || config.retryUrl || widget.dataset.retryUrl || '';
 
 		const statusLabel = document.getElementById( 'dischub-status-label' );
 		const countdownSec = document.getElementById( 'dischub-countdown-sec' );
@@ -193,8 +194,12 @@
 								progressFill.style.width = '100%';
 							}
 							setTimeout( function() {
-								window.location.reload();
-							}, 1200 );
+								if ( returnUrl ) {
+									window.location.replace( returnUrl );
+								} else {
+									window.location.reload();
+								}
+							}, 800 );
 							return;
 						}
 
@@ -205,8 +210,12 @@
 								progressFill.style.width = '100%';
 							}
 							setTimeout( function() {
-								window.location.reload();
-							}, 1500 );
+								if ( returnUrl ) {
+									window.location.replace( returnUrl );
+								} else {
+									window.location.reload();
+								}
+							}, 1200 );
 							return;
 						}
 
@@ -222,8 +231,8 @@
 								progressFill.style.width = '100%';
 							}
 							if ( retryBtn ) {
-								if ( retryUrl ) {
-									retryBtn.href = retryUrl;
+								if ( payUrl ) {
+									retryBtn.href = payUrl;
 								}
 								retryBtn.textContent = i18n.retryBtn;
 							}

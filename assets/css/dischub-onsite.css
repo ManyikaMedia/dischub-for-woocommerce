@@ -1,6 +1,94 @@
 /**
- * DiscHub On-Site Payment Processing Styles
+ * DiscHub Checkout & On-Site Payment Processing Styles
  */
+
+/* Scoped Classic Checkout & Order-Pay Radio Alignment */
+.dischub-checkout-form {
+	margin-top: 10px;
+}
+
+.dischub-checkout-form .dischub-payment-methods {
+	margin: 0 0 12px 0;
+	background: #f8fafc;
+	padding: 12px;
+	border-radius: 8px;
+	border: 1px solid #e2e8f0;
+}
+
+.dischub-checkout-form .dischub-payment-methods-legend {
+	font-weight: 700;
+	margin-bottom: 8px;
+	color: #0f172a;
+	font-size: 0.9rem;
+	padding: 0 4px;
+}
+
+.dischub-checkout-form .dischub-method-options {
+	display: flex;
+	flex-direction: column;
+	gap: 10px;
+}
+
+.dischub-checkout-form .dischub-method-option {
+	display: flex !important;
+	flex-direction: row !important;
+	align-items: center !important;
+	justify-content: flex-start !important;
+	gap: 10px;
+	font-size: 0.92rem;
+	line-height: 1.4;
+	cursor: pointer;
+	margin: 0 !important;
+	padding: 2px 0;
+	width: 100%;
+}
+
+.dischub-checkout-form input.dischub-method-radio[type="radio"] {
+	display: inline-block !important;
+	width: auto !important;
+	min-width: 16px !important;
+	height: 16px !important;
+	margin: 0 !important;
+	padding: 0 !important;
+	flex-shrink: 0 !important;
+	position: static !important;
+	float: none !important;
+	vertical-align: middle !important;
+}
+
+.dischub-checkout-form .dischub-method-text {
+	display: inline;
+	flex: 1 1 auto;
+	text-align: left;
+}
+
+.dischub-checkout-form .dischub-phone-row {
+	margin-bottom: 8px;
+}
+
+.dischub-checkout-form .dischub-phone-label {
+	display: block;
+	font-weight: 600;
+	color: #1f2937;
+	font-size: 0.88rem;
+}
+
+.dischub-checkout-form .dischub-phone-input {
+	width: 100%;
+	padding: 10px 12px;
+	border-radius: 6px;
+	border: 1px solid #cbd5e1;
+	margin-top: 4px;
+	font-size: 0.95rem;
+	box-sizing: border-box;
+}
+
+.dischub-checkout-form .dischub-phone-help {
+	display: block;
+	color: #64748b;
+	margin-top: 3px;
+	font-size: 0.8rem;
+}
 
 .dischub-onsite-card {
 	background: #ffffff;

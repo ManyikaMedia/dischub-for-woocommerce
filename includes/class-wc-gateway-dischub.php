@@ -85,8 +85,10 @@ class WC_Gateway_Dischub extends WC_Payment_Gateway {
 		add_action( 'woocommerce_update_options_payment_gateways_' . $this->id, array( $this, 'process_admin_options' ) );
 		add_action( 'woocommerce_api_wc_gateway_dischub', array( $this, 'handle_webhook' ) );
 		add_action( 'wp_enqueue_scripts', array( $this, 'enqueue_onsite_assets' ) );
+		add_action( 'template_redirect', array( $this, 'handle_payment_redirects' ) );
 
-		// Render Payment Prompt on order confirmation page.
+		// Render Waiting/Polling Widget on order-pay receipt page and clean confirmation on Thank You page.
+		add_action( 'woocommerce_receipt_' . $this->id, array( $this, 'render_receipt_payment_widget' ) );
 		add_action( 'woocommerce_before_thankyou', array( $this, 'render_onsite_thankyou_widget' ), 5 );
 		add_action( 'woocommerce_thankyou_' . $this->id, array( $this, 'render_onsite_thankyou_widget' ), 5 );
 	}
@@ -163,74 +165,159 @@ class WC_Gateway_Dischub extends WC_Payment_Gateway {
 	}
 
 	/**
-	 * Enqueue Thank You / Order Received assets early in wp_enqueue_scripts to prevent FOUC.
+	 * Handle clean redirects between the order-pay receipt page and order-received Thank You page.
+	 */
+	public function handle_payment_redirects() {
+		if ( ! function_exists( 'is_wc_endpoint_url' ) ) {
+			return;
+		}
+
+		// Case 1: Customer returns to order-pay receipt URL after payment was already confirmed (e.g., via Action Scheduler).
+		if ( is_wc_endpoint_url( 'order-pay' ) && ! isset( $_GET['pay_for_order'] ) ) {
+			$order_id = absint( get_query_var( 'order-pay' ) );
+			if ( ! $order_id ) {
+				return;
+			}
+
+			$order = wc_get_order( $order_id );
+			if ( ! ( $order instanceof WC_Order ) || $this->id !== $order->get_payment_method() || ! $this->can_access_order_status( $order ) ) {
+				return;
+			}
+
+			if ( $order->is_paid() || $order->has_status( 'on-hold' ) ) {
+				if ( $order->is_paid() && function_exists( 'WC' ) && WC()->cart && ! WC()->cart->is_empty() ) {
+					WC()->cart->empty_cart();
+				}
+				wp_safe_redirect( $this->get_return_url( $order ) );
+				exit;
+			}
+
+			return;
+		}
+
+		// Case 2: Customer visits order-received while order is still pending confirmation.
+		if ( is_wc_endpoint_url( 'order-received' ) ) {
+			$order_id = absint( get_query_var( 'order-received' ) );
+			if ( ! $order_id ) {
+				return;
+			}
+
+			$order = wc_get_order( $order_id );
+			if ( ! ( $order instanceof WC_Order ) || $this->id !== $order->get_payment_method() || ! $this->can_access_order_status( $order ) ) {
+				return;
+			}
+
+			if ( $order->has_status( 'pending' ) ) {
+				$has_ref = '' !== (string) $order->get_meta( '_dischub_order_id' );
+				wp_safe_redirect( $order->get_checkout_payment_url( $has_ref ) );
+				exit;
+			}
+		}
+	}
+
+	/**
+	 * Enqueue frontend assets cleanly across order-pay receipt, order-received, and checkout/form-pay screens.
 	 */
 	public function enqueue_onsite_assets() {
-		if ( ! function_exists( 'is_wc_endpoint_url' ) || ! is_wc_endpoint_url( 'order-received' ) ) {
+		if ( ! function_exists( 'is_wc_endpoint_url' ) ) {
 			return;
 		}
 
-		$order_id = absint( get_query_var( 'order-received' ) );
-		if ( ! $order_id ) {
+		// 1. Order-Pay Receipt Screen (where waiting/polling runs).
+		if ( is_wc_endpoint_url( 'order-pay' ) && ! isset( $_GET['pay_for_order'] ) ) {
+			$order_id = absint( get_query_var( 'order-pay' ) );
+			if ( ! $order_id ) {
+				return;
+			}
+
+			$order = wc_get_order( $order_id );
+			if ( ! ( $order instanceof WC_Order ) || $this->id !== $order->get_payment_method() || ! $this->can_access_order_status( $order ) ) {
+				return;
+			}
+
+			wp_enqueue_style(
+				'dischub-onsite-css',
+				DISCHUB_WC_URL . 'assets/css/dischub-onsite.css',
+				array(),
+				DISCHUB_WC_VERSION
+			);
+
+			if ( $order->is_paid() || $order->has_status( array( 'failed', 'cancelled', 'on-hold' ) ) ) {
+				return;
+			}
+
+			wp_enqueue_script(
+				'dischub-onsite-js',
+				DISCHUB_WC_URL . 'assets/js/dischub-onsite.js',
+				array(),
+				DISCHUB_WC_VERSION,
+				true
+			);
+
+			wp_localize_script(
+				'dischub-onsite-js',
+				'dischubOnsiteConfig',
+				array(
+					'ajaxUrl'   => WC_AJAX::get_endpoint( 'dischub_poll_order_status' ),
+					'orderId'   => $order->get_id(),
+					'orderKey'  => $order->get_order_key(),
+					'nonce'     => wp_create_nonce( 'dischub_poll_order_' . $order->get_id() ),
+					'returnUrl' => esc_url_raw( $this->get_return_url( $order ) ),
+					'payUrl'    => esc_url_raw( $order->get_checkout_payment_url( false ) ),
+					'i18n'      => array(
+						'checkingIn'       => __( 'Checking for payment confirmation in:', 'dischub-for-woocommerce' ),
+						'verifying'        => __( 'Verifying payment with DiscHub...', 'dischub-for-woocommerce' ),
+						'verifyingBtn'     => __( 'Verifying with DiscHub...', 'dischub-for-woocommerce' ),
+						'manualCheckBtn'   => __( "I've Approved on My Phone - Check Status Now", 'dischub-for-woocommerce' ),
+						'confirmed'        => __( 'Payment Confirmed! Redirecting to your order confirmation...', 'dischub-for-woocommerce' ),
+						'onHold'           => __( 'Payment received and placed on hold for verification. Redirecting...', 'dischub-for-woocommerce' ),
+						'failed'           => __( 'Payment Failed or Timed Out. Please try again.', 'dischub-for-woocommerce' ),
+						/* translators: %s: Failure reason from DiscHub */
+						'failedWithReason' => __( 'Payment Failed: %s', 'dischub-for-woocommerce' ),
+						'retryBtn'         => __( 'Try Paying Again', 'dischub-for-woocommerce' ),
+						'waitingNextCheck' => __( 'Waiting for mobile approval. Next check in:', 'dischub-for-woocommerce' ),
+						'retryingIn'       => __( 'Retrying in:', 'dischub-for-woocommerce' ),
+						'stillWaiting'     => __( 'Still waiting for approval. Please click the button below to verify.', 'dischub-for-woocommerce' ),
+						'networkError'     => __( 'Connection error while checking status. Retrying in:', 'dischub-for-woocommerce' ),
+					),
+				)
+			);
 			return;
 		}
 
-		$order = wc_get_order( $order_id );
-		if ( ! ( $order instanceof WC_Order ) || $this->id !== $order->get_payment_method() ) {
+		// 2. Order-Received / Thank You Screen (CSS only; no polling JS).
+		if ( is_wc_endpoint_url( 'order-received' ) ) {
+			$order_id = absint( get_query_var( 'order-received' ) );
+			if ( ! $order_id ) {
+				return;
+			}
+
+			$order = wc_get_order( $order_id );
+			if ( ! ( $order instanceof WC_Order ) || $this->id !== $order->get_payment_method() || ! $this->can_access_order_status( $order ) ) {
+				return;
+			}
+
+			wp_enqueue_style(
+				'dischub-onsite-css',
+				DISCHUB_WC_URL . 'assets/css/dischub-onsite.css',
+				array(),
+				DISCHUB_WC_VERSION
+			);
 			return;
 		}
 
-		// Verify customer owns or holds a valid order key for this order before exposing polling config.
-		if ( ! $this->can_access_order_status( $order ) ) {
-			return;
+		// 3. Classic Checkout & form-pay.php (scoped radio button alignment styles).
+		$is_form_pay         = is_wc_endpoint_url( 'order-pay' ) && isset( $_GET['pay_for_order'] );
+		$is_classic_checkout = function_exists( 'is_checkout' ) && is_checkout();
+
+		if ( ( $is_classic_checkout || $is_form_pay ) && $this->is_available() ) {
+			wp_enqueue_style(
+				'dischub-onsite-css',
+				DISCHUB_WC_URL . 'assets/css/dischub-onsite.css',
+				array(),
+				DISCHUB_WC_VERSION
+			);
 		}
-
-		wp_enqueue_style(
-			'dischub-onsite-css',
-			DISCHUB_WC_URL . 'assets/css/dischub-onsite.css',
-			array(),
-			DISCHUB_WC_VERSION
-		);
-
-		if ( $order->is_paid() || $order->has_status( array( 'failed', 'cancelled', 'on-hold' ) ) ) {
-			return;
-		}
-
-		wp_enqueue_script(
-			'dischub-onsite-js',
-			DISCHUB_WC_URL . 'assets/js/dischub-onsite.js',
-			array(),
-			DISCHUB_WC_VERSION,
-			true
-		);
-
-		wp_localize_script(
-			'dischub-onsite-js',
-			'dischubOnsiteConfig',
-			array(
-				'ajaxUrl'  => WC_AJAX::get_endpoint( 'dischub_poll_order_status' ),
-				'orderId'  => $order->get_id(),
-				'orderKey' => $order->get_order_key(),
-				'nonce'    => wp_create_nonce( 'dischub_poll_order_' . $order->get_id() ),
-				'retryUrl' => $order->get_checkout_payment_url(),
-				'i18n'     => array(
-					'checkingIn'       => __( 'Checking for payment confirmation in:', 'dischub-for-woocommerce' ),
-					'verifying'        => __( 'Verifying payment with DiscHub...', 'dischub-for-woocommerce' ),
-					'verifyingBtn'     => __( 'Verifying with DiscHub...', 'dischub-for-woocommerce' ),
-					'manualCheckBtn'   => __( "I've Approved on My Phone - Check Status Now", 'dischub-for-woocommerce' ),
-					'confirmed'        => __( 'Payment Confirmed! Finalizing your order...', 'dischub-for-woocommerce' ),
-					'onHold'           => __( 'Payment received and placed on hold for verification. Reloading...', 'dischub-for-woocommerce' ),
-					'failed'           => __( 'Payment Failed or Timed Out. Please try again.', 'dischub-for-woocommerce' ),
-					/* translators: %s: Failure reason from DiscHub */
-					'failedWithReason' => __( 'Payment Failed: %s', 'dischub-for-woocommerce' ),
-					'retryBtn'         => __( 'Try Paying Again', 'dischub-for-woocommerce' ),
-					'waitingNextCheck' => __( 'Waiting for mobile approval. Next check in:', 'dischub-for-woocommerce' ),
-					'retryingIn'       => __( 'Retrying in:', 'dischub-for-woocommerce' ),
-					'stillWaiting'     => __( 'Still waiting for approval. Please click the button below to verify.', 'dischub-for-woocommerce' ),
-					'networkError'     => __( 'Connection error while checking status. Retrying in:', 'dischub-for-woocommerce' ),
-				),
-			)
-		);
 	}
 
 	/**
@@ -254,29 +341,35 @@ class WC_Gateway_Dischub extends WC_Payment_Gateway {
 			}
 		}
 		?>
-		<div id="wc-<?php echo esc_attr( $this->id ); ?>-form" class="wc-payment-form" style="margin-top:10px;">
-			<fieldset style="margin-bottom:12px; background:#f8fafc; padding:12px; border-radius:8px; border:1px solid #e2e8f0;">
-				<legend style="font-weight:700; margin-bottom:8px; color:#0f172a; font-size:0.9rem; padding:0 4px;">
+		<div id="wc-<?php echo esc_attr( $this->id ); ?>-form" class="wc-payment-form dischub-checkout-form">
+			<fieldset class="dischub-payment-methods">
+				<legend class="dischub-payment-methods-legend">
 					<?php esc_html_e( 'Select Payment Method:', 'dischub-for-woocommerce' ); ?>
 				</legend>
-				<div style="display:flex; flex-direction:column; gap:8px;">
-					<label style="display:flex; align-items:center; gap:8px; font-size:0.92rem; cursor:pointer;">
-						<input type="radio" name="dischub_selected_method" value="ecocash" checked="checked" />
-						<span><strong><?php esc_html_e( 'EcoCash', 'dischub-for-woocommerce' ); ?></strong> (<?php esc_html_e( 'PIN prompt sent directly to your phone', 'dischub-for-woocommerce' ); ?>)</span>
+				<div class="dischub-method-options">
+					<label class="dischub-method-option" for="dischub_method_ecocash">
+						<input type="radio" id="dischub_method_ecocash" class="dischub-method-radio" name="dischub_selected_method" value="ecocash" checked="checked" />
+						<span class="dischub-method-text">
+							<strong><?php esc_html_e( 'EcoCash', 'dischub-for-woocommerce' ); ?></strong>
+							(<?php esc_html_e( 'PIN prompt sent directly to your phone', 'dischub-for-woocommerce' ); ?>)
+						</span>
 					</label>
-					<label style="display:flex; align-items:center; gap:8px; font-size:0.92rem; cursor:pointer;">
-						<input type="radio" name="dischub_selected_method" value="innbucks" />
-						<span><strong><?php esc_html_e( 'InnBucks', 'dischub-for-woocommerce' ); ?></strong> (<?php esc_html_e( 'Instant Payment Code & QR Code', 'dischub-for-woocommerce' ); ?>)</span>
+					<label class="dischub-method-option" for="dischub_method_innbucks">
+						<input type="radio" id="dischub_method_innbucks" class="dischub-method-radio" name="dischub_selected_method" value="innbucks" />
+						<span class="dischub-method-text">
+							<strong><?php esc_html_e( 'InnBucks', 'dischub-for-woocommerce' ); ?></strong>
+							(<?php esc_html_e( 'Instant Payment Code & QR Code', 'dischub-for-woocommerce' ); ?>)
+						</span>
 					</label>
 				</div>
 			</fieldset>
 
-			<p class="form-row form-row-wide" style="margin-bottom:8px;">
-				<label for="dischub_phone_number" style="font-weight:600; color:#1f2937; font-size:0.88rem;">
+			<p class="form-row form-row-wide dischub-phone-row">
+				<label for="dischub_phone_number" class="dischub-phone-label">
 					<?php esc_html_e( 'Mobile Phone Number for Payment:', 'dischub-for-woocommerce' ); ?> <abbr class="required" title="<?php esc_attr_e( 'required', 'dischub-for-woocommerce' ); ?>">*</abbr>
 				</label>
-				<input type="tel" class="input-text" name="dischub_phone_number" id="dischub_phone_number" autocomplete="tel" placeholder="<?php esc_attr_e( 'e.g. 0774822032 or +263774822032', 'dischub-for-woocommerce' ); ?>" value="<?php echo esc_attr( $billing_phone ); ?>" style="width:100%; padding:10px 12px; border-radius:6px; border:1px solid #cbd5e1; margin-top:4px; font-size:0.95rem;" />
-				<small style="display:block; color:#64748b; margin-top:3px; font-size:0.8rem;">
+				<input type="tel" class="input-text dischub-phone-input" name="dischub_phone_number" id="dischub_phone_number" autocomplete="tel" placeholder="<?php esc_attr_e( 'e.g. 0774822032 or +263774822032', 'dischub-for-woocommerce' ); ?>" value="<?php echo esc_attr( $billing_phone ); ?>" />
+				<small class="dischub-phone-help">
 					<?php esc_html_e( 'Enter a valid Zimbabwean mobile number (07... or +2637...). If left empty, your billing phone number will be used.', 'dischub-for-woocommerce' ); ?>
 				</small>
 			</p>
@@ -409,6 +502,13 @@ class WC_Gateway_Dischub extends WC_Payment_Gateway {
 			return array( 'result' => 'failure' );
 		}
 
+		if ( $order->is_paid() ) {
+			return array(
+				'result'   => 'success',
+				'redirect' => $this->get_return_url( $order ),
+			);
+		}
+
 		// Validate currency strictly.
 		$currency = strtoupper( trim( (string) $order->get_currency() ) );
 		if ( ! in_array( $currency, array( 'USD', 'ZWG' ), true ) ) {
@@ -539,30 +639,29 @@ class WC_Gateway_Dischub extends WC_Payment_Gateway {
 		}
 
 		$order->save();
+		delete_transient( 'dischub_poll_cache_' . $order->get_id() );
 
-		// Set order status to pending payment (do not reduce stock prematurely).
-		$order->update_status(
-			'pending',
-			sprintf(
-				/* translators: 1: Method name, 2: DiscHub reference */
-				__( 'DiscHub %1$s transaction initiated. Reference: %2$s. Awaiting payment.', 'dischub-for-woocommerce' ),
-				ucfirst( $selected_method ),
-				$dischub_order_id
-			)
+		// Ensure retried unpaid orders transition back to pending payment before scheduling checks (do not reduce stock prematurely).
+		$init_note = sprintf(
+			/* translators: 1: Method name, 2: DiscHub reference */
+			__( 'DiscHub %1$s transaction initiated. Reference: %2$s. Awaiting payment.', 'dischub-for-woocommerce' ),
+			ucfirst( $selected_method ),
+			$dischub_order_id
 		);
+
+		if ( ! $order->is_paid() && ! $order->has_status( 'pending' ) ) {
+			$order->update_status( 'pending', $init_note );
+		} else {
+			$order->add_order_note( $init_note );
+		}
 
 		// Schedule Action Scheduler background reconciliation checks (+2m, +5m, +15m).
 		$this->schedule_reconciliation_checks( $order->get_id() );
 
-		// Empty cart.
-		if ( isset( WC()->cart ) ) {
-			WC()->cart->empty_cart();
-		}
-
-		// Redirect directly to on-site Thank You page.
+		// Redirect to WooCommerce's order-pay receipt page (omitting pay_for_order=true) while keeping cart intact until paid.
 		return array(
 			'result'   => 'success',
-			'redirect' => $this->get_return_url( $order ),
+			'redirect' => $order->get_checkout_payment_url( true ),
 		);
 	}
 
@@ -616,11 +715,11 @@ class WC_Gateway_Dischub extends WC_Payment_Gateway {
 	}
 
 	/**
-	 * Render On-Site Payment widget on the Thank You / Order Received page.
+	 * Render On-Site Waiting & Polling widget on the WooCommerce order-pay receipt page (woocommerce_receipt_dischub).
 	 *
 	 * @param int $order_id Order ID.
 	 */
-	public function render_onsite_thankyou_widget( $order_id ) {
+	public function render_receipt_payment_widget( $order_id ) {
 		static $rendered = false;
 		if ( $rendered ) {
 			return;
@@ -631,33 +730,41 @@ class WC_Gateway_Dischub extends WC_Payment_Gateway {
 			return;
 		}
 
-		$rendered = true;
-		$method   = $order->get_meta( '_dischub_method' ) ?: 'ecocash';
-		$phone    = $order->get_meta( '_dischub_sender_phone' ) ?: $order->get_billing_phone();
+		$rendered   = true;
+		$return_url = $this->get_return_url( $order );
+		$pay_url    = $order->get_checkout_payment_url( false );
+		$method     = $order->get_meta( '_dischub_method' ) ?: 'ecocash';
+		$phone      = $order->get_meta( '_dischub_sender_phone' ) ?: $order->get_billing_phone();
 
-		// If already paid, show success state.
+		// Fallback if paid (template_redirect normally redirects to order-received).
 		if ( $order->is_paid() ) {
 			?>
 			<div class="dischub-success-state">
 				<h3 style="margin-top:0; color:#15803d;"><?php esc_html_e( 'Payment Confirmed Successfully', 'dischub-for-woocommerce' ); ?></h3>
-				<p style="margin-bottom:0; font-size:1.05rem;"><?php esc_html_e( 'Your payment has been received and verified via DiscHub. Thank you for your order!', 'dischub-for-woocommerce' ); ?></p>
+				<p style="margin-bottom:14px; font-size:1.05rem;"><?php esc_html_e( 'Your payment has been received and verified via DiscHub.', 'dischub-for-woocommerce' ); ?></p>
+				<a href="<?php echo esc_url( $return_url ); ?>" class="dischub-action-btn">
+					<?php esc_html_e( 'View Order Confirmation', 'dischub-for-woocommerce' ); ?>
+				</a>
 			</div>
 			<?php
 			return;
 		}
 
-		// If on-hold (e.g., amount/currency mismatch), show verification notice.
+		// Fallback if on-hold.
 		if ( $order->has_status( 'on-hold' ) ) {
 			?>
 			<div class="dischub-on-hold-state">
 				<h3 style="margin-top:0;"><?php esc_html_e( 'Payment Verification Pending', 'dischub-for-woocommerce' ); ?></h3>
-				<p style="margin-bottom:0; font-size:1rem;"><?php esc_html_e( 'Your payment is currently on hold while our team verifies the transaction details. We will update your order shortly.', 'dischub-for-woocommerce' ); ?></p>
+				<p style="margin-bottom:14px; font-size:1rem;"><?php esc_html_e( 'Your payment is currently on hold while our team verifies the transaction details.', 'dischub-for-woocommerce' ); ?></p>
+				<a href="<?php echo esc_url( $return_url ); ?>" class="dischub-action-btn">
+					<?php esc_html_e( 'View Order Details', 'dischub-for-woocommerce' ); ?>
+				</a>
 			</div>
 			<?php
 			return;
 		}
 
-		// If failed or cancelled, show failure state with retry CTA.
+		// If failed or cancelled, show failure state with Try Paying Again link to form-pay.
 		if ( $order->has_status( array( 'failed', 'cancelled' ) ) ) {
 			$reason = (string) $order->get_meta( '_dischub_status_reason' );
 			?>
@@ -678,7 +785,7 @@ class WC_Gateway_Dischub extends WC_Payment_Gateway {
 					}
 					?>
 				</p>
-				<a href="<?php echo esc_url( $order->get_checkout_payment_url() ); ?>" class="dischub-action-btn dischub-retry-btn">
+				<a href="<?php echo esc_url( $pay_url ); ?>" class="dischub-action-btn dischub-retry-btn">
 					<?php esc_html_e( 'Try Paying Again', 'dischub-for-woocommerce' ); ?>
 				</a>
 			</div>
@@ -692,7 +799,8 @@ class WC_Gateway_Dischub extends WC_Payment_Gateway {
 			data-order-key="<?php echo esc_attr( $order->get_order_key() ); ?>"
 			data-nonce="<?php echo esc_attr( wp_create_nonce( 'dischub_poll_order_' . $order->get_id() ) ); ?>"
 			data-ajax-url="<?php echo esc_url( WC_AJAX::get_endpoint( 'dischub_poll_order_status' ) ); ?>"
-			data-retry-url="<?php echo esc_url( $order->get_checkout_payment_url() ); ?>">
+			data-return-url="<?php echo esc_url( $return_url ); ?>"
+			data-pay-url="<?php echo esc_url( $pay_url ); ?>">
 
 			<div class="dischub-onsite-header">
 				<div style="margin-bottom: 14px;">
@@ -774,13 +882,83 @@ class WC_Gateway_Dischub extends WC_Payment_Gateway {
 				</div>
 
 				<div id="dischub-retry-wrap" class="dischub-retry-wrap" hidden>
-					<a id="dischub-retry-btn" href="<?php echo esc_url( $order->get_checkout_payment_url() ); ?>" class="dischub-action-btn dischub-retry-btn">
+					<a id="dischub-retry-btn" href="<?php echo esc_url( $pay_url ); ?>" class="dischub-action-btn dischub-retry-btn">
 						<?php esc_html_e( 'Try Paying Again', 'dischub-for-woocommerce' ); ?>
 					</a>
 				</div>
 			</div>
 		</div>
 		<?php
+	}
+
+	/**
+	 * Render clean confirmation / status banner on the Thank You / Order Received page (no polling widget).
+	 *
+	 * @param int $order_id Order ID.
+	 */
+	public function render_onsite_thankyou_widget( $order_id ) {
+		static $rendered = false;
+		if ( $rendered ) {
+			return;
+		}
+
+		$order = wc_get_order( $order_id );
+		if ( ! ( $order instanceof WC_Order ) || $this->id !== $order->get_payment_method() || ! $this->can_access_order_status( $order ) ) {
+			return;
+		}
+
+		$rendered = true;
+
+		if ( $order->is_paid() ) {
+			// Fallback cart cleanup if confirmed via background Action Scheduler job.
+			if ( function_exists( 'WC' ) && WC()->cart && ! WC()->cart->is_empty() ) {
+				WC()->cart->empty_cart();
+			}
+			?>
+			<div class="dischub-success-state">
+				<h3 style="margin-top:0; color:#15803d;"><?php esc_html_e( 'Payment Confirmed Successfully', 'dischub-for-woocommerce' ); ?></h3>
+				<p style="margin-bottom:0; font-size:1.05rem;"><?php esc_html_e( 'Your payment has been received and verified via DiscHub. Thank you for your order!', 'dischub-for-woocommerce' ); ?></p>
+			</div>
+			<?php
+			return;
+		}
+
+		if ( $order->has_status( 'on-hold' ) ) {
+			?>
+			<div class="dischub-on-hold-state">
+				<h3 style="margin-top:0;"><?php esc_html_e( 'Payment Verification Pending', 'dischub-for-woocommerce' ); ?></h3>
+				<p style="margin-bottom:0; font-size:1rem;"><?php esc_html_e( 'Your payment is currently on hold while our team verifies the transaction details. We will update your order shortly.', 'dischub-for-woocommerce' ); ?></p>
+			</div>
+			<?php
+			return;
+		}
+
+		if ( $order->has_status( array( 'failed', 'cancelled' ) ) ) {
+			$reason = (string) $order->get_meta( '_dischub_status_reason' );
+			?>
+			<div class="dischub-failed-state">
+				<h3 style="margin-top:0;"><?php esc_html_e( 'Payment Not Completed', 'dischub-for-woocommerce' ); ?></h3>
+				<p style="margin-bottom:14px; font-size:1rem;">
+					<?php
+					if ( '' !== $reason ) {
+						echo esc_html(
+							sprintf(
+								/* translators: %s: Failure reason */
+								__( 'Your DiscHub payment could not be completed: %s', 'dischub-for-woocommerce' ),
+								$reason
+							)
+						);
+					} else {
+						esc_html_e( 'Your DiscHub payment failed or timed out. You can try paying again below.', 'dischub-for-woocommerce' );
+					}
+					?>
+				</p>
+				<a href="<?php echo esc_url( $order->get_checkout_payment_url( false ) ); ?>" class="dischub-action-btn dischub-retry-btn">
+					<?php esc_html_e( 'Try Paying Again', 'dischub-for-woocommerce' ); ?>
+				</a>
+			</div>
+			<?php
+		}
 	}
 
 	/**
@@ -834,6 +1012,26 @@ class WC_Gateway_Dischub extends WC_Payment_Gateway {
 	}
 
 	/**
+	 * Build the external object cache lock key for a given order ID.
+	 *
+	 * @param int $order_id WooCommerce Order ID.
+	 * @return string
+	 */
+	private function get_lock_cache_key( $order_id ) {
+		return 'dischub_order_lock_' . absint( $order_id );
+	}
+
+	/**
+	 * Build the wp_options lock option name for a given order ID.
+	 *
+	 * @param int $order_id WooCommerce Order ID.
+	 * @return string
+	 */
+	private function get_lock_option_name( $order_id ) {
+		return '_dischub_lock_' . absint( $order_id );
+	}
+
+	/**
 	 * Acquire an atomic per-order processing lock to prevent poll/webhook/AS race conditions.
 	 *
 	 * @param int $order_id WooCommerce Order ID.
@@ -849,10 +1047,10 @@ class WC_Gateway_Dischub extends WC_Payment_Gateway {
 		$expires  = $now + $ttl;
 
 		if ( wp_using_ext_object_cache() ) {
-			return (bool) wp_cache_add( 'dischub_order_lock_' . $order_id, $expires, 'dischub_locks', $ttl );
+			return (bool) wp_cache_add( $this->get_lock_cache_key( $order_id ), $expires, 'dischub_locks', $ttl );
 		}
 
-		$option_name = '_dischub_lock_' . $order_id;
+		$option_name = $this->get_lock_option_name( $order_id );
 
 		// Remove expired stale locks before attempting atomic insert.
 		$wpdb->query(
@@ -885,13 +1083,13 @@ class WC_Gateway_Dischub extends WC_Payment_Gateway {
 		$order_id = absint( $order_id );
 
 		if ( wp_using_ext_object_cache() ) {
-			wp_cache_delete( 'dischub_order_lock_' . $order_id, 'dischub_locks' );
+			wp_cache_delete( $this->get_lock_cache_key( $order_id ), 'dischub_locks' );
 			return;
 		}
 
 		$wpdb->delete(
 			$wpdb->options,
-			array( 'option_name' => '_dischub_lock_' . $order_id ),
+			array( 'option_name' => $this->get_lock_option_name( $order_id ) ),
 			array( '%s' )
 		);
 	}
