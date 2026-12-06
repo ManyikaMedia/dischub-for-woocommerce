@@ -99,6 +99,14 @@
 	transition: width 1s linear;
 }
 
+.dischub-progress-fill.is-confirmed {
+	background: #22c55e;
+}
+
+.dischub-progress-fill.is-failed {
+	background: #dc2626;
+}
+
 /* InnBucks Box */
 .dischub-innbucks-box {
 	background: #fff7ed;
@@ -125,25 +133,11 @@
 	display: block;
 }
 
-/* Omari Form */
-.dischub-omari-form {
-	background: #f0fdf4;
-	border: 1px solid #bbf7d0;
-	border-radius: 10px;
-	padding: 18px;
-	margin: 16px 0;
-}
-
-.dischub-otp-input {
-	font-size: 1.5rem !important;
-	letter-spacing: 6px !important;
-	text-align: center !important;
-	width: 200px !important;
-	margin: 10px auto !important;
-	display: block !important;
-	border: 2px solid #cbd5e1 !important;
-	border-radius: 8px !important;
-	padding: 8px !important;
+.dischub-innbucks-expiry {
+	margin: 8px 0 0 0;
+	font-size: 0.9rem;
+	color: #9a3412;
+	font-weight: 600;
 }
 
 /* Polling Status */
@@ -155,6 +149,22 @@
 	margin: 4px 0;
 	color: #475569;
 	font-size: 1rem;
+}
+
+.dischub-status-confirmed {
+	color: #15803d;
+	font-weight: 700;
+	font-size: 1.15rem;
+}
+
+.dischub-status-failed {
+	color: #b91c1c;
+	font-weight: 700;
+}
+
+.dischub-status-on-hold {
+	color: #92400e;
+	font-weight: 700;
 }
 
 .dischub-spinner {
@@ -193,6 +203,20 @@
 	box-shadow: 0 4px 12px rgba(13, 110, 253, 0.35);
 }
 
+.dischub-retry-wrap {
+	margin-top: 14px;
+}
+
+.dischub-retry-btn {
+	background: #dc2626;
+	box-shadow: 0 2px 6px rgba(220, 38, 38, 0.25);
+}
+
+.dischub-retry-btn:hover {
+	background: #b91c1c;
+	box-shadow: 0 4px 12px rgba(220, 38, 38, 0.35);
+}
+
 .dischub-success-state {
 	background: #f0fdf4;
 	border: 2px solid #22c55e;
@@ -200,5 +224,25 @@
 	padding: 24px;
 	text-align: center;
 	color: #15803d;
+	margin: 20px 0;
+}
+
+.dischub-on-hold-state {
+	background: #fffbeb;
+	border: 2px solid #f59e0b;
+	border-radius: 12px;
+	padding: 24px;
+	text-align: center;
+	color: #92400e;
+	margin: 20px 0;
+}
+
+.dischub-failed-state {
+	background: #fef2f2;
+	border: 2px solid #ef4444;
+	border-radius: 12px;
+	padding: 24px;
+	text-align: center;
+	color: #b91c1c;
 	margin: 20px 0;
 }

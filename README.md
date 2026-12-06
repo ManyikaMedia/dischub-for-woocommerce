@@ -7,7 +7,7 @@ Accept EcoCash and InnBucks payments seamlessly via DiscHub Payment Gateway on W
 - **InnBucks QR & Code**: Generates instant payment code and QR authorization code.
 - **Multi-Currency**: Supports USD and ZWG (Zimbabwe Gold).
 - **WooCommerce Blocks & HPOS Ready**: Fully declared and compatible.
-- **Seamless On-Site Verification**: Real-time polling and IPN webhook verification.
+- **Seamless On-Site Verification & Background Reconciliation**: Real-time polling on the Order Received page plus automatic Action Scheduler background checks.
 
 ## License
 GPLv2 or later (see [LICENSE](LICENSE)).

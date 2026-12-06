@@ -10,21 +10,78 @@
 			return;
 		}
 
-		const orderId = widget.dataset.orderId;
-		const orderKey = widget.dataset.orderKey;
-		const nonce = widget.dataset.nonce;
-		const ajaxUrl = widget.dataset.ajaxUrl;
+		const config = window.dischubOnsiteConfig || {};
+		const i18n = Object.assign(
+			{
+				checkingIn: 'Checking for payment confirmation in:',
+				verifying: 'Verifying payment with DiscHub...',
+				verifyingBtn: 'Verifying with DiscHub...',
+				manualCheckBtn: "I've Approved on My Phone - Check Status Now",
+				confirmed: 'Payment Confirmed! Finalizing your order...',
+				onHold: 'Payment received and placed on hold for verification. Reloading...',
+				failed: 'Payment Failed or Timed Out. Please try again.',
+				failedWithReason: 'Payment Failed: %s',
+				retryBtn: 'Try Paying Again',
+				waitingNextCheck: 'Waiting for mobile approval. Next check in:',
+				retryingIn: 'Retrying in:',
+				stillWaiting: 'Still waiting for approval. Please click the button below to verify.',
+				networkError: 'Connection error while checking status. Retrying in:',
+			},
+			config.i18n || {}
+		);
+
+		const orderId = config.orderId || widget.dataset.orderId;
+		const orderKey = config.orderKey || widget.dataset.orderKey;
+		const nonce = config.nonce || widget.dataset.nonce;
+		const ajaxUrl = config.ajaxUrl || widget.dataset.ajaxUrl;
+		const retryUrl = config.retryUrl || widget.dataset.retryUrl;
+
 		const statusLabel = document.getElementById( 'dischub-status-label' );
 		const countdownSec = document.getElementById( 'dischub-countdown-sec' );
 		const progressFill = document.getElementById( 'dischub-progress-fill' );
+		const spinner = document.getElementById( 'dischub-spinner-icon' );
 		const checkBtn = document.getElementById( 'dischub-manual-check-btn' );
+		const checkWrap = document.getElementById( 'dischub-manual-check-wrap' );
+		const retryWrap = document.getElementById( 'dischub-retry-wrap' );
+		const retryBtn = document.getElementById( 'dischub-retry-btn' );
 
 		let isChecking = false;
+		let isFinalized = false;
 		let totalSeconds = 15;
 		let remainingSeconds = 15;
 		let timerInterval = null;
 		let attempts = 0;
 		const maxChecks = 60;
+
+		function setStatusText( text, stateClass ) {
+			if ( ! statusLabel ) {
+				return;
+			}
+			statusLabel.classList.remove( 'dischub-status-confirmed', 'dischub-status-failed', 'dischub-status-on-hold' );
+			if ( stateClass ) {
+				statusLabel.classList.add( stateClass );
+			}
+			statusLabel.textContent = text;
+		}
+
+		function finalizeUI() {
+			isFinalized = true;
+			if ( timerInterval ) {
+				clearInterval( timerInterval );
+			}
+			if ( spinner ) {
+				spinner.hidden = true;
+			}
+			if ( countdownSec ) {
+				countdownSec.textContent = '';
+				countdownSec.style.display = 'none';
+			}
+			if ( checkWrap ) {
+				checkWrap.hidden = true;
+			} else if ( checkBtn ) {
+				checkBtn.hidden = true;
+			}
+		}
 
 		function updateTimerUI() {
 			if ( countdownSec ) {
@@ -38,6 +95,9 @@
 		}
 
 		function startCountdown( seconds ) {
+			if ( isFinalized ) {
+				return;
+			}
 			if ( timerInterval ) {
 				clearInterval( timerInterval );
 			}
@@ -57,7 +117,7 @@
 		}
 
 		function checkStatus() {
-			if ( isChecking ) {
+			if ( isChecking || isFinalized ) {
 				return;
 			}
 			isChecking = true;
@@ -67,15 +127,13 @@
 				clearInterval( timerInterval );
 			}
 
-			if ( statusLabel ) {
-				statusLabel.textContent = 'Verifying payment with DiscHub...';
-			}
+			setStatusText( i18n.verifying );
 			if ( countdownSec ) {
 				countdownSec.textContent = '';
 				countdownSec.style.display = 'none';
 			}
 			if ( checkBtn ) {
-				checkBtn.textContent = 'Verifying with DiscHub...';
+				checkBtn.textContent = i18n.verifyingBtn;
 				checkBtn.disabled = true;
 			}
 
@@ -91,93 +149,132 @@
 				method: 'POST',
 				body: formData,
 			} )
-				.then( ( response ) => response.json() )
-				.then( ( res ) => {
+				.then( async ( response ) => {
+					const contentType = response.headers.get( 'content-type' ) || '';
+					let parsed = null;
+					if ( contentType.includes( 'application/json' ) ) {
+						parsed = await response.json();
+					}
+					if ( ! response.ok && ! parsed ) {
+						throw new Error( 'HTTP ' + response.status );
+					}
+					return { httpStatus: response.status, payload: parsed };
+				} )
+				.then( ( { httpStatus, payload: res } ) => {
 					isChecking = false;
 					if ( checkBtn ) {
 						checkBtn.disabled = false;
-						checkBtn.textContent = "I've Approved on My Phone - Check Status Now";
+						checkBtn.textContent = i18n.manualCheckBtn;
+					}
+
+					if ( 401 === httpStatus || 403 === httpStatus ) {
+						finalizeUI();
+						const authError = ( res && res.data && res.data.error ) ? String( res.data.error ) : i18n.failed;
+						setStatusText( authError, 'dischub-status-failed' );
+						if ( progressFill ) {
+							progressFill.classList.add( 'is-failed' );
+							progressFill.style.width = '100%';
+						}
+						return;
 					}
 
 					if ( res && res.success && res.data ) {
-						const isSuccess = ( 'success' === res.data.status || 'paid' === res.data.status || 'completed' === res.data.status || 'processing' === res.data.order_status || 'completed' === res.data.order_status );
-						const isFailed = ( 'failed' === res.data.status || 'cancelled' === res.data.status || 'failed' === res.data.order_status );
+						const st = res.data.status;
+						const orderSt = res.data.order_status;
+						const isSuccess = ( 'success' === st || 'processing' === orderSt || 'completed' === orderSt );
+						const isOnHold = ( 'on-hold' === st || 'on-hold' === orderSt );
+						const isFailed = ( 'failed' === st || 'failed' === orderSt || 'cancelled' === orderSt );
 
 						if ( isSuccess ) {
-							if ( timerInterval ) {
-								clearInterval( timerInterval );
-							}
-							if ( statusLabel ) {
-								statusLabel.innerHTML = '<strong style="color:#15803d; font-size:1.15rem;">Payment Confirmed! Finalizing your order...</strong>';
-							}
+							finalizeUI();
+							setStatusText( i18n.confirmed, 'dischub-status-confirmed' );
 							if ( progressFill ) {
+								progressFill.classList.add( 'is-confirmed' );
 								progressFill.style.width = '100%';
-								progressFill.style.background = '#22c55e';
 							}
 							setTimeout( function() {
 								window.location.reload();
 							}, 1200 );
 							return;
-						} else if ( isFailed ) {
-							if ( timerInterval ) {
-								clearInterval( timerInterval );
+						}
+
+						if ( isOnHold ) {
+							finalizeUI();
+							setStatusText( i18n.onHold, 'dischub-status-on-hold' );
+							if ( progressFill ) {
+								progressFill.style.width = '100%';
 							}
-							if ( statusLabel ) {
-								statusLabel.innerHTML = '<strong style="color:#b91c1c;">Payment Failed or Timed Out. Please try again.</strong>';
+							setTimeout( function() {
+								window.location.reload();
+							}, 1500 );
+							return;
+						}
+
+						if ( isFailed ) {
+							finalizeUI();
+							const reason = res.data.reason ? String( res.data.reason ).trim() : '';
+							const failedMsg = reason
+								? i18n.failedWithReason.replace( '%s', reason )
+								: i18n.failed;
+							setStatusText( failedMsg, 'dischub-status-failed' );
+							if ( progressFill ) {
+								progressFill.classList.add( 'is-failed' );
+								progressFill.style.width = '100%';
+							}
+							if ( retryBtn ) {
+								if ( retryUrl ) {
+									retryBtn.href = retryUrl;
+								}
+								retryBtn.textContent = i18n.retryBtn;
+							}
+							if ( retryWrap ) {
+								retryWrap.hidden = false;
 							}
 							return;
 						}
 					}
 
-					// If error returned from server
 					if ( res && ! res.success && res.data && res.data.error ) {
-						if ( statusLabel ) {
-							statusLabel.textContent = res.data.error + ' Retrying in:';
-						}
+						setStatusText( res.data.error + ' ' + i18n.retryingIn );
 					} else {
-						if ( statusLabel ) {
-							statusLabel.textContent = 'Waiting for mobile approval. Next check in:';
-						}
+						setStatusText( i18n.waitingNextCheck );
 					}
 
-					// Still pending: continue countdown
 					if ( attempts < maxChecks ) {
 						startCountdown( 8 );
 					} else {
-						if ( statusLabel ) {
-							statusLabel.textContent = 'Still waiting for approval. Please click the button below to verify.';
-						}
+						setStatusText( i18n.stillWaiting );
 					}
 				} )
 				.catch( () => {
 					isChecking = false;
 					if ( checkBtn ) {
 						checkBtn.disabled = false;
-						checkBtn.textContent = "I've Approved on My Phone - Check Status Now";
+						checkBtn.textContent = i18n.manualCheckBtn;
 					}
 					if ( attempts < maxChecks ) {
-						if ( statusLabel ) {
-							statusLabel.textContent = 'Checking for payment confirmation in:';
-						}
+						setStatusText( i18n.networkError );
 						startCountdown( 8 );
+					} else {
+						setStatusText( i18n.stillWaiting );
 					}
 				} );
 		}
 
-		// Initial countdown (15 seconds)
-		if ( statusLabel ) {
-			statusLabel.textContent = 'Checking for payment confirmation in:';
-		}
+		// Initial countdown (15 seconds).
+		setStatusText( i18n.checkingIn );
 		startCountdown( 15 );
 
-		// Manual check button
+		// Manual check button.
 		if ( checkBtn ) {
 			checkBtn.addEventListener( 'click', function( e ) {
 				e.preventDefault();
+				if ( isChecking || isFinalized ) {
+					return;
+				}
 				if ( timerInterval ) {
 					clearInterval( timerInterval );
 				}
-				isChecking = false;
 				checkStatus();
 			} );
 		}

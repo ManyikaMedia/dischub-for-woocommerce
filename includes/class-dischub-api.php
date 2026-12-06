@@ -15,7 +15,6 @@ class Dischub_API {
 
 	const CREATE_ORDER_ENDPOINT = 'https://dischub.co.zw/api/orders/create/';
 	const STATUS_CHECK_ENDPOINT = 'https://dischub.co.zw/api/payment/status/3/step/';
-	const PAYMENT_REDIRECT_BASE = 'https://dischub.co.zw/api/make/payment/to/';
 
 	/**
 	 * DiscHub API Key.
@@ -30,13 +29,6 @@ class Dischub_API {
 	 * @var string
 	 */
 	private $recipient_email;
-
-	/**
-	 * Gateway Mode: 'test' or 'live'.
-	 *
-	 * @var string
-	 */
-	private $mode;
 
 	/**
 	 * Debug logging enabled.
@@ -57,13 +49,11 @@ class Dischub_API {
 	 *
 	 * @param string $api_key API key.
 	 * @param string $recipient_email Merchant account email.
-	 * @param string $mode 'test' or 'live'.
 	 * @param bool   $debug_logging Whether to log debug messages.
 	 */
-	public function __construct( $api_key, $recipient_email, $mode = 'live', $debug_logging = false ) {
+	public function __construct( $api_key, $recipient_email, $debug_logging = false ) {
 		$this->api_key         = trim( (string) $api_key );
 		$this->recipient_email = trim( (string) $recipient_email );
-		$this->mode            = ( 'test' === $mode ) ? 'test' : 'live';
 		$this->debug_logging   = (bool) $debug_logging;
 	}
 
@@ -95,17 +85,17 @@ class Dischub_API {
 	 * @return string 'success'|'failed'|'pending'
 	 */
 	public static function normalize_status( $status_raw ) {
-		if ( is_bool( $status_raw ) ) {
-			return $status_raw ? 'success' : 'failed';
+		if ( ! is_string( $status_raw ) && ! is_numeric( $status_raw ) ) {
+			return 'pending';
 		}
 
 		$status = strtolower( trim( (string) $status_raw ) );
 
-		if ( in_array( $status, array( 'success', 'successful', 'paid', 'completed', 'complete', 'approved', 'done', 'cleared', 'settled', 'ok', 'true', '1' ), true ) ) {
+		if ( in_array( $status, array( 'success', 'successful', 'paid', 'completed', 'complete', 'approved', 'settled' ), true ) ) {
 			return 'success';
 		}
 
-		if ( in_array( $status, array( 'failed', 'failure', 'cancelled', 'canceled', 'declined', 'rejected', 'expired', 'timed_out', 'timeout', 'invalid', 'false', '0' ), true ) ) {
+		if ( in_array( $status, array( 'failed', 'failure', 'cancelled', 'canceled', 'declined', 'rejected', 'expired', 'timed_out', 'timeout' ), true ) ) {
 			return 'failed';
 		}
 
@@ -113,7 +103,7 @@ class Dischub_API {
 	}
 
 	/**
-	 * Create a new payment order on DiscHub.
+	 * Create a new direct payment order on DiscHub.
 	 *
 	 * @param array $args Order parameters.
 	 * @return array
@@ -126,17 +116,42 @@ class Dischub_API {
 			);
 		}
 
-		// Ensure order_id is string and max 30 characters.
-		$order_id       = substr( (string) ( $args['order_id'] ?? '' ), 0, 30 );
-		$sender         = self::sanitize_phone_number( $args['sender'] ?? '' );
-		$amount         = round( (float) ( $args['amount'] ?? 0 ), 2 );
-		$currency       = strtoupper( trim( (string) ( $args['currency'] ?? 'USD' ) ) );
-		$payment_method = sanitize_text_field( $args['payment_method'] ?? '' );
-
-		if ( ! in_array( $currency, array( 'USD', 'ZWG' ), true ) ) {
-			$currency = 'USD';
+		$order_id = substr( trim( sanitize_text_field( (string) ( $args['order_id'] ?? '' ) ) ), 0, 30 );
+		if ( '' === $order_id ) {
+			return array(
+				'success' => false,
+				'error'   => __( 'Order reference ID is missing.', 'dischub-for-woocommerce' ),
+			);
 		}
 
+		$payment_method = strtolower( trim( sanitize_text_field( (string) ( $args['payment_method'] ?? '' ) ) ) );
+		if ( ! in_array( $payment_method, array( 'ecocash', 'innbucks' ), true ) ) {
+			return array(
+				'success' => false,
+				'error'   => __( 'Unsupported DiscHub payment method.', 'dischub-for-woocommerce' ),
+			);
+		}
+
+		$sender = self::sanitize_phone_number( $args['sender'] ?? '' );
+		if ( '' === $sender ) {
+			return array(
+				'success' => false,
+				'error'   => __( 'Please provide a valid Zimbabwean mobile phone number (e.g. 0771234567 or +263771234567).', 'dischub-for-woocommerce' ),
+			);
+		}
+
+		$raw_recipient_name = isset( $args['recipient_name'] )
+			? (string) $args['recipient_name']
+			: wp_specialchars_decode( (string) get_bloginfo( 'name' ), ENT_QUOTES );
+		$recipient_name     = trim( sanitize_text_field( $raw_recipient_name ) );
+		if ( '' === $recipient_name ) {
+			$recipient_name = 'Merchant';
+		}
+		$recipient_name = function_exists( 'mb_substr' )
+			? mb_substr( $recipient_name, 0, 100, 'UTF-8' )
+			: substr( $recipient_name, 0, 100 );
+
+		$amount = round( (float) ( $args['amount'] ?? 0 ), 2 );
 		if ( $amount <= 0 || $amount >= 100000 ) {
 			return array(
 				'success' => false,
@@ -144,71 +159,28 @@ class Dischub_API {
 			);
 		}
 
+		$currency = strtoupper( trim( (string) ( $args['currency'] ?? '' ) ) );
+		if ( ! in_array( $currency, array( 'USD', 'ZWG' ), true ) ) {
+			return array(
+				'success' => false,
+				'error'   => __( 'Unsupported currency. DiscHub only accepts USD or ZWG.', 'dischub-for-woocommerce' ),
+			);
+		}
+
 		$payload = array(
-			'order_id'  => (string) $order_id,
-			'sender'    => $sender,
-			'recipient' => $this->recipient_email,
-			'amount'    => $amount,
-			'currency'  => $currency,
+			'order_id'       => $order_id,
+			'sender'         => $sender,
+			'recipient'      => $this->recipient_email,
+			'recipient_name' => $recipient_name,
+			'amount'         => $amount,
+			'currency'       => $currency,
+			'payment_method' => $payment_method,
 		);
 
-		// Non-redirect vs Hosted flow.
-		$is_direct = in_array( $payment_method, array( 'ecocash', 'innbucks', 'omari' ), true );
-
-		if ( $is_direct ) {
-			// Direct non-redirect integration.
-			$payload['payment_method'] = $payment_method;
-
-			if ( 'ecocash' === $payment_method ) {
-				$payload['payment_details'] = array(
-					'ecocash_number' => $sender,
-				);
-			} elseif ( 'omari' === $payment_method ) {
-				// Omari requires format: 263780000000 (no leading +).
-				$omari_num = ltrim( $sender, '+' );
-				if ( 0 === strpos( $omari_num, '0' ) ) {
-					$omari_num = '263' . substr( $omari_num, 1 );
-				}
-				$payload['payment_details'] = array(
-					'omari_number' => $omari_num,
-				);
-			}
-		} else {
-			// Hosted flow.
-			$payload['mode'] = $this->mode;
-
-			// callback_url is optional and DiscHub strictly requires HTTPS on public domains.
-			if ( ! empty( $args['callback_url'] ) ) {
-				$cb_url   = esc_url_raw( $args['callback_url'] );
-				$is_https = ( 'https' === wp_parse_url( $cb_url, PHP_URL_SCHEME ) );
-				$host     = wp_parse_url( $cb_url, PHP_URL_HOST );
-				$is_local = in_array( $host, array( 'localhost', '127.0.0.1', '::1' ), true )
-					|| ( substr( (string) $host, -6 ) === '.local' )
-					|| ( substr( (string) $host, -5 ) === '.test' )
-					|| ( false === strpos( (string) $host, '.' ) );
-
-				if ( $is_https && ! $is_local ) {
-					$payload['callback_url'] = $cb_url;
-				} else {
-					$this->log( 'Skipping callback_url (' . $cb_url . ') because DiscHub strictly requires HTTPS on a public domain.' );
-				}
-			}
-
-			// redirect_url is optional and DiscHub strictly requires a valid public domain.
-			if ( ! empty( $args['redirect_url'] ) ) {
-				$redir_url = esc_url_raw( $args['redirect_url'] );
-				$host      = wp_parse_url( $redir_url, PHP_URL_HOST );
-				$is_local  = in_array( $host, array( 'localhost', '127.0.0.1', '::1' ), true )
-					|| ( substr( (string) $host, -6 ) === '.local' )
-					|| ( substr( (string) $host, -5 ) === '.test' )
-					|| ( false === strpos( (string) $host, '.' ) );
-
-				if ( ! $is_local ) {
-					$payload['redirect_url'] = $redir_url;
-				} else {
-					$this->log( 'Skipping redirect_url (' . $redir_url . ') because DiscHub strictly requires a public domain name.' );
-				}
-			}
+		if ( 'ecocash' === $payment_method ) {
+			$payload['payment_details'] = array(
+				'ecocash_number' => $sender,
+			);
 		}
 
 		$this->log( 'Initiating DiscHub Order Creation: ' . wp_json_encode( $payload ) );
@@ -243,35 +215,41 @@ class Dischub_API {
 			);
 		}
 
-		$http_code = wp_remote_retrieve_response_code( $response );
+		$http_code = (int) wp_remote_retrieve_response_code( $response );
 		$body      = wp_remote_retrieve_body( $response );
 		$this->log( "DiscHub Order Creation Response (HTTP {$http_code}): " . $body );
 
 		$data = json_decode( $body, true );
 
-		if ( ! is_array( $data ) ) {
+		if ( $http_code < 200 || $http_code >= 300 || ! is_array( $data ) ) {
+			$error_message = is_array( $data )
+				? ( $data['message'] ?? ( $data['error'] ?? ( $data['detail'] ?? '' ) ) )
+				: '';
+			if ( '' === trim( (string) $error_message ) ) {
+				$error_message = __( 'Invalid response received from DiscHub API.', 'dischub-for-woocommerce' );
+			}
 			return array(
 				'success' => false,
-				'error'   => __( 'Invalid response received from DiscHub API.', 'dischub-for-woocommerce' ),
+				'error'   => sanitize_text_field( (string) $error_message ),
+				'data'    => is_array( $data ) ? $data : array(),
 			);
 		}
 
-		$status = strtolower( (string) ( $data['status'] ?? '' ) );
+		$status = strtolower( trim( (string) ( $data['status'] ?? '' ) ) );
 
-		if ( 'success' === $status || 201 === $http_code || 200 === $http_code ) {
+		if ( 'success' === $status ) {
 			return array(
 				'success'        => true,
-				'is_direct'      => $is_direct,
+				'is_direct'      => true,
 				'payment_method' => $payment_method,
 				'data'           => $data,
-				'redirect_url'   => self::PAYMENT_REDIRECT_BASE . rawurlencode( $order_id ),
 			);
 		}
 
-		$error_message = $data['message'] ?? __( 'DiscHub transaction could not be initialized.', 'dischub-for-woocommerce' );
+		$error_message = $data['message'] ?? ( $data['error'] ?? ( $data['detail'] ?? __( 'DiscHub transaction could not be initialized.', 'dischub-for-woocommerce' ) ) );
 		return array(
 			'success' => false,
-			'error'   => $error_message,
+			'error'   => sanitize_text_field( (string) $error_message ),
 			'data'    => $data,
 		);
 	}
@@ -280,7 +258,7 @@ class Dischub_API {
 	 * Check payment status of an order on DiscHub.
 	 *
 	 * @param string $order_id DiscHub order ID.
-	 * @return array Array with 'success' (bool), 'status' (string: 'success'|'pending'|'failed'|'error'), 'data' (array), 'error' (string).
+	 * @return array Array with 'success' (bool), 'status' (string: 'success'|'pending'|'failed'|'error'), 'status_reason' (string), 'data' (array), 'error' (string).
 	 */
 	public function check_payment_status( $order_id ) {
 		if ( empty( $this->api_key ) || empty( $this->recipient_email ) ) {
@@ -291,9 +269,17 @@ class Dischub_API {
 			);
 		}
 
-		$order_id = substr( (string) $order_id, 0, 30 );
-		$payload  = array(
-			'order_id'  => (string) $order_id,
+		$order_id = substr( trim( (string) $order_id ), 0, 30 );
+		if ( '' === $order_id ) {
+			return array(
+				'success' => false,
+				'status'  => 'error',
+				'error'   => __( 'Missing DiscHub order ID.', 'dischub-for-woocommerce' ),
+			);
+		}
+
+		$payload = array(
+			'order_id'  => $order_id,
 			'recipient' => $this->recipient_email,
 		);
 
@@ -324,141 +310,99 @@ class Dischub_API {
 			);
 		}
 
-		$http_code = wp_remote_retrieve_response_code( $response );
+		$http_code = (int) wp_remote_retrieve_response_code( $response );
 		$body      = wp_remote_retrieve_body( $response );
 		$this->log( "DiscHub Status Check Response (HTTP {$http_code}): " . $body );
 
 		$data = json_decode( $body, true );
 
-		if ( ! is_array( $data ) ) {
+		if ( $http_code < 200 || $http_code >= 300 || ! is_array( $data ) ) {
+			$error_message = is_array( $data )
+				? ( $data['status_reason'] ?? ( $data['message'] ?? ( $data['error'] ?? '' ) ) )
+				: '';
+			if ( '' === trim( (string) $error_message ) ) {
+				$error_message = __( 'Invalid response format from DiscHub status endpoint.', 'dischub-for-woocommerce' );
+			}
 			return array(
 				'success' => false,
 				'status'  => 'error',
-				'error'   => __( 'Invalid response format from DiscHub status endpoint.', 'dischub-for-woocommerce' ),
+				'error'   => sanitize_text_field( (string) $error_message ),
 			);
 		}
 
-		// Extract status from all possible response keys.
-		$raw_status = '';
-		if ( isset( $data['status'] ) && is_string( $data['status'] ) ) {
-			$raw_status = $data['status'];
-		} elseif ( isset( $data['payment_status'] ) ) {
-			$raw_status = $data['payment_status'];
-		} elseif ( isset( $data['data']['status'] ) ) {
-			$raw_status = $data['data']['status'];
-		} elseif ( isset( $data['data']['payment_status'] ) ) {
-			$raw_status = $data['data']['payment_status'];
-		} elseif ( isset( $data['order_status'] ) ) {
-			$raw_status = $data['order_status'];
-		} elseif ( isset( $data['status'] ) && is_bool( $data['status'] ) ) {
-			$raw_status = $data['status'] ? 'success' : 'failed';
+		$raw_status = isset( $data['status'] ) ? $data['status'] : ( $data['data']['status'] ?? '' );
+
+		if ( ! is_string( $raw_status ) || '' === trim( $raw_status ) || 'error' === strtolower( trim( $raw_status ) ) ) {
+			$error_message = $data['status_reason'] ?? ( $data['message'] ?? ( $data['error'] ?? __( 'Unexpected status returned by DiscHub.', 'dischub-for-woocommerce' ) ) );
+			return array(
+				'success' => false,
+				'status'  => 'error',
+				'error'   => sanitize_text_field( (string) $error_message ),
+			);
 		}
 
-		$normalized = self::normalize_status( $raw_status );
+		$normalized    = self::normalize_status( $raw_status );
+		$status_reason = sanitize_text_field( (string) ( $data['status_reason'] ?? ( $data['data']['status_reason'] ?? '' ) ) );
+		$currency      = strtoupper( trim( (string) ( $data['currency'] ?? ( $data['data']['currency'] ?? '' ) ) ) );
+		$raw_amount    = $data['amount'] ?? ( $data['data']['amount'] ?? null );
+		$amount        = is_numeric( $raw_amount ) ? (float) $raw_amount : null;
+
+		$normalized_data                  = $data;
+		$normalized_data['status_reason'] = $status_reason;
+		$normalized_data['currency']      = $currency;
+		$normalized_data['amount']        = $amount;
 
 		return array(
-			'success' => true,
-			'status'  => $normalized,
-			'raw'     => $raw_status,
-			'data'    => $data,
-			'error'   => ( 'failed' === $normalized || 'error' === strtolower( (string) $raw_status ) ) ? ( $data['message'] ?? '' ) : '',
+			'success'       => true,
+			'status'        => $normalized,
+			'status_reason' => $status_reason,
+			'raw'           => $raw_status,
+			'data'          => $normalized_data,
+			'error'         => ( 'failed' === $normalized ) ? $status_reason : '',
 		);
 	}
 
 	/**
-	 * Validate Omari OTP on DiscHub status check endpoint.
-	 *
-	 * @param string $order_id DiscHub order ID.
-	 * @param string $otp 6-digit OTP received by customer.
-	 * @return array
-	 */
-	public function verify_omari_otp( $order_id, $otp ) {
-		$payload = array(
-			'order_id'        => (string) substr( $order_id, 0, 30 ),
-			'recipient'       => $this->recipient_email,
-			'payment_method'  => 'omari',
-			'payment_details' => array(
-				'omari_otp' => trim( (string) $otp ),
-			),
-		);
-
-		$this->log( 'Submitting Omari OTP Verification: ' . wp_json_encode( $payload ) );
-
-		$response = wp_remote_post(
-			self::STATUS_CHECK_ENDPOINT,
-			array(
-				'method'      => 'POST',
-				'timeout'     => 30,
-				'httpversion' => '1.1',
-				'headers'     => array(
-					'Content-Type' => 'application/json',
-					'Accept'       => 'application/json',
-					'X-Api-Key'    => $this->api_key,
-				),
-				'body'        => wp_json_encode( $payload ),
-			)
-		);
-
-		if ( is_wp_error( $response ) ) {
-			return array(
-				'success' => false,
-				'status'  => 'error',
-				'error'   => $response->get_error_message(),
-			);
-		}
-
-		$body = wp_remote_retrieve_body( $response );
-		$data = json_decode( $body, true );
-
-		if ( is_array( $data ) ) {
-			$raw_status = $data['status'] ?? ( $data['payment_status'] ?? '' );
-			$normalized = self::normalize_status( $raw_status );
-			return array(
-				'success' => ( 'success' === $normalized ),
-				'status'  => $normalized,
-				'data'    => $data,
-				'error'   => ( 'success' !== $normalized ) ? ( $data['message'] ?? __( 'Invalid or expired OTP.', 'dischub-for-woocommerce' ) ) : '',
-			);
-		}
-
-		return array(
-			'success' => false,
-			'status'  => 'error',
-			'error'   => __( 'Invalid response from Omari OTP verification.', 'dischub-for-woocommerce' ),
-		);
-	}
-
-	/**
-	 * Normalize phone numbers to DiscHub-accepted formats:
-	 * (+263780070488, 0263780070488, 0780070488).
+	 * Normalize phone numbers to DiscHub-accepted Zimbabwean mobile format:
+	 * +2637XXXXXXXX. Returns empty string if invalid.
 	 *
 	 * @param string $phone Raw phone number.
-	 * @return string Normalized phone number.
+	 * @return string Normalized phone number or empty string.
 	 */
 	public static function sanitize_phone_number( $phone ) {
-		$phone = trim( (string) $phone );
-		$clean = preg_replace( '/[^\d\+]/', '', $phone );
-
-		if ( 0 === strpos( $clean, '00263' ) ) {
-			return '+' . substr( $clean, 2 );
+		$digits = preg_replace( '/\D+/', '', (string) $phone );
+		if ( null === $digits || '' === $digits ) {
+			return '';
 		}
 
-		if ( 0 === strpos( $clean, '263' ) ) {
-			return '+' . $clean;
+		if ( 0 === strpos( $digits, '00263' ) ) {
+			$digits = ltrim( substr( $digits, 5 ), '0' );
+		} elseif ( 0 === strpos( $digits, '0263' ) ) {
+			$digits = ltrim( substr( $digits, 4 ), '0' );
+		} elseif ( 0 === strpos( $digits, '2630' ) ) {
+			$digits = substr( $digits, 4 );
+		} elseif ( 0 === strpos( $digits, '263' ) ) {
+			$digits = substr( $digits, 3 );
+		} elseif ( 0 === strpos( $digits, '0' ) ) {
+			$digits = substr( $digits, 1 );
+		} elseif ( 0 !== strpos( $digits, '7' ) ) {
+			return '';
 		}
 
-		if ( 0 === strpos( $clean, '+263' ) ) {
-			return $clean;
+		if ( 1 !== preg_match( '/^7\d{8}$/', $digits ) ) {
+			return '';
 		}
 
-		if ( 0 === strpos( $clean, '0' ) ) {
-			return $clean;
-		}
+		return '+263' . $digits;
+	}
 
-		if ( 9 === strlen( $clean ) && 0 !== strpos( $clean, '+' ) ) {
-			return '+263' . $clean;
-		}
-
-		return $clean;
+	/**
+	 * Check whether a phone number is a valid Zimbabwean mobile number.
+	 *
+	 * @param string $phone Raw phone number.
+	 * @return bool
+	 */
+	public static function is_valid_zw_phone( $phone ) {
+		return '' !== self::sanitize_phone_number( $phone );
 	}
 }

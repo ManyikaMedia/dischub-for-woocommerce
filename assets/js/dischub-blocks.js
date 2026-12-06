@@ -3,6 +3,18 @@
  */
 
 ( function() {
+	if (
+		! window.wc ||
+		! window.wc.wcBlocksRegistry ||
+		! window.wc.wcSettings ||
+		! window.wp ||
+		! window.wp.element ||
+		! window.wp.htmlEntities ||
+		! window.wp.i18n
+	) {
+		return;
+	}
+
 	const { registerPaymentMethod } = window.wc.wcBlocksRegistry;
 	const { getPaymentMethodData } = window.wc.wcSettings;
 	const { createElement, useState, useEffect } = window.wp.element;
@@ -16,28 +28,68 @@
 
 	const label = decodeEntities( dischubData.title || defaultTitle );
 
+	/**
+	 * Validate a Zimbabwean mobile number matching backend normalization.
+	 *
+	 * @param {string} raw Raw phone input.
+	 * @return {boolean}
+	 */
+	function isValidZwPhone( raw ) {
+		let digits = String( raw || '' ).replace( /\D+/g, '' );
+		if ( ! digits ) {
+			return false;
+		}
+
+		if ( digits.startsWith( '00263' ) ) {
+			digits = digits.slice( 5 ).replace( /^0+/, '' );
+		} else if ( digits.startsWith( '0263' ) ) {
+			digits = digits.slice( 4 ).replace( /^0+/, '' );
+		} else if ( digits.startsWith( '2630' ) ) {
+			digits = digits.slice( 4 );
+		} else if ( digits.startsWith( '263' ) ) {
+			digits = digits.slice( 3 );
+		} else if ( digits.startsWith( '0' ) ) {
+			digits = digits.slice( 1 );
+		} else if ( ! digits.startsWith( '7' ) ) {
+			return false;
+		}
+
+		return /^7\d{8}$/.test( digits );
+	}
+
 	const Content = ( props ) => {
-		const { eventRegistration, emitResponse } = props;
+		const { eventRegistration, emitResponse, billing } = props;
 		const [ method, setMethod ] = useState( 'ecocash' );
 		const [ phone, setPhone ] = useState( '' );
+		const billingPhone = ( billing && billing.billingAddress && billing.billingAddress.phone ) ? billing.billingAddress.phone : '';
 
 		useEffect( () => {
-			if ( ! eventRegistration || ! eventRegistration.onPaymentProcessing ) {
+			const registerSetup = eventRegistration && eventRegistration.onPaymentSetup;
+			if ( ! registerSetup ) {
 				return;
 			}
-			const unsubscribe = eventRegistration.onPaymentProcessing( () => {
+
+			const unsubscribe = registerSetup( () => {
+				const effectivePhone = ( phone.trim() || String( billingPhone ).trim() );
+				if ( ! isValidZwPhone( effectivePhone ) ) {
+					return {
+						type: emitResponse ? emitResponse.responseTypes.ERROR : 'error',
+						message: __( 'Please enter a valid Zimbabwean mobile phone number (e.g. 0771234567 or +263771234567).', 'dischub-for-woocommerce' ),
+					};
+				}
+
 				return {
 					type: emitResponse ? emitResponse.responseTypes.SUCCESS : 'success',
 					meta: {
 						paymentMethodData: {
 							dischub_selected_method: method,
-							dischub_phone_number: phone,
+							dischub_phone_number: effectivePhone,
 						},
 					},
 				};
 			} );
 			return () => unsubscribe();
-		}, [ eventRegistration, emitResponse, method, phone ] );
+		}, [ eventRegistration, emitResponse, method, phone, billingPhone ] );
 
 		return createElement(
 			'div',
@@ -48,11 +100,11 @@
 				decodeEntities( dischubData.description || defaultDesc )
 			),
 			createElement(
-				'div',
+				'fieldset',
 				{ style: { marginBottom: '14px', background: '#f8fafc', padding: '12px', borderRadius: '8px', border: '1px solid #e2e8f0' } },
 				createElement(
-					'label',
-					{ style: { display: 'block', fontWeight: '700', marginBottom: '8px', fontSize: '0.88rem', color: '#0f172a' } },
+					'legend',
+					{ style: { fontWeight: '700', marginBottom: '8px', fontSize: '0.88rem', color: '#0f172a', padding: '0 4px' } },
 					__( 'Select Payment Method:', 'dischub-for-woocommerce' )
 				),
 				createElement(
@@ -66,9 +118,14 @@
 							name: 'dischub_block_method',
 							value: 'ecocash',
 							checked: method === 'ecocash',
-							onChange: () => setMethod( 'ecocash' )
+							onChange: () => setMethod( 'ecocash' ),
 						} ),
-						createElement( 'span', null, createElement( 'strong', null, 'EcoCash' ), ' (PIN prompt sent directly to your phone)' )
+						createElement(
+							'span',
+							null,
+							createElement( 'strong', null, __( 'EcoCash', 'dischub-for-woocommerce' ) ),
+							' (' + __( 'PIN prompt sent directly to your phone', 'dischub-for-woocommerce' ) + ')'
+						)
 					),
 					createElement(
 						'label',
@@ -78,9 +135,14 @@
 							name: 'dischub_block_method',
 							value: 'innbucks',
 							checked: method === 'innbucks',
-							onChange: () => setMethod( 'innbucks' )
+							onChange: () => setMethod( 'innbucks' ),
 						} ),
-						createElement( 'span', null, createElement( 'strong', null, 'InnBucks' ), ' (Instant Payment Code & QR Code)' )
+						createElement(
+							'span',
+							null,
+							createElement( 'strong', null, __( 'InnBucks', 'dischub-for-woocommerce' ) ),
+							' (' + __( 'Instant Payment Code & QR Code', 'dischub-for-woocommerce' ) + ')'
+						)
 					)
 				)
 			),
@@ -91,7 +153,7 @@
 					'label',
 					{
 						htmlFor: 'dischub-block-phone-input',
-						style: { display: 'block', fontWeight: '600', marginBottom: '6px', fontSize: '0.88rem', color: '#1f2937' }
+						style: { display: 'block', fontWeight: '600', marginBottom: '6px', fontSize: '0.88rem', color: '#1f2937' },
 					},
 					__( 'Mobile Phone Number for Payment:', 'dischub-for-woocommerce' )
 				),
@@ -101,7 +163,8 @@
 						type: 'tel',
 						id: 'dischub-block-phone-input',
 						className: 'wc-block-components-text-input',
-						placeholder: 'e.g. 0774822032 or +263774822032',
+						autoComplete: 'tel',
+						placeholder: __( 'e.g. 0774822032 or +263774822032', 'dischub-for-woocommerce' ),
 						value: phone,
 						onChange: ( e ) => setPhone( e.target.value ),
 						style: {
@@ -110,8 +173,8 @@
 							border: '1px solid #d1d5db',
 							borderRadius: '6px',
 							fontSize: '0.95rem',
-							boxSizing: 'border-box'
-						}
+							boxSizing: 'border-box',
+						},
 					}
 				),
 				createElement(
@@ -131,8 +194,8 @@
 			createElement( PaymentMethodLabel, { text: label } ),
 			dischubData.icon ? createElement( 'img', {
 				src: dischubData.icon,
-				alt: 'DiscHub',
-				style: { maxHeight: '24px', marginLeft: '10px' }
+				alt: __( 'DiscHub', 'dischub-for-woocommerce' ),
+				style: { maxHeight: '24px', marginLeft: '10px' },
 			} ) : null
 		);
 	};
@@ -142,7 +205,20 @@
 		label: createElement( Label ),
 		content: createElement( Content ),
 		edit: createElement( Content ),
-		canMakePayment: () => true,
+		canMakePayment: ( args ) => {
+			const supported = Array.isArray( dischubData.supportedCurrencies )
+				? dischubData.supportedCurrencies
+				: [ 'USD', 'ZWG' ];
+			const currencyCode = args && args.cartTotals && args.cartTotals.currency_code
+				? String( args.cartTotals.currency_code ).toUpperCase()
+				: '';
+
+			if ( ! currencyCode ) {
+				return true;
+			}
+
+			return supported.includes( currencyCode );
+		},
 		ariaLabel: label,
 		supports: {
 			features: dischubData.supports || [ 'products' ],

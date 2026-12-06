@@ -21,13 +21,6 @@ final class Dischub_Blocks_Support extends AbstractPaymentMethodType {
 	protected $name = 'dischub';
 
 	/**
-	 * Gateway settings.
-	 *
-	 * @var array
-	 */
-	protected $settings;
-
-	/**
 	 * Initializes the payment method type.
 	 */
 	public function initialize() {
@@ -35,12 +28,19 @@ final class Dischub_Blocks_Support extends AbstractPaymentMethodType {
 	}
 
 	/**
-	 * Returns if this payment method should be active.
+	 * Returns if this payment method should be active by delegating to the gateway instance.
 	 *
 	 * @return boolean
 	 */
 	public function is_active() {
-		return ! empty( $this->settings['enabled'] ) && 'yes' === $this->settings['enabled'];
+		if ( function_exists( 'dischub_wc_get_gateway' ) ) {
+			$gateway = dischub_wc_get_gateway();
+			if ( $gateway ) {
+				return $gateway->is_available();
+			}
+		}
+
+		return false;
 	}
 
 	/**
@@ -65,6 +65,10 @@ final class Dischub_Blocks_Support extends AbstractPaymentMethodType {
 			true
 		);
 
+		if ( function_exists( 'wp_set_script_translations' ) ) {
+			wp_set_script_translations( $script_handle, 'dischub-for-woocommerce', DISCHUB_WC_PATH . 'languages' );
+		}
+
 		return array( $script_handle );
 	}
 
@@ -75,10 +79,11 @@ final class Dischub_Blocks_Support extends AbstractPaymentMethodType {
 	 */
 	public function get_payment_method_data() {
 		return array(
-			'title'       => $this->get_setting( 'title', __( 'DiscHub (EcoCash & InnBucks)', 'dischub-for-woocommerce' ) ),
-			'description' => $this->get_setting( 'description', __( 'Pay securely on this website with EcoCash or InnBucks.', 'dischub-for-woocommerce' ) ),
-			'icon'        => DISCHUB_WC_URL . 'assets/images/dischub-badge.svg',
-			'supports'    => array( 'products' ),
+			'title'               => $this->get_setting( 'title', __( 'DiscHub (EcoCash & InnBucks)', 'dischub-for-woocommerce' ) ),
+			'description'         => $this->get_setting( 'description', __( 'Pay securely on this website with EcoCash or InnBucks.', 'dischub-for-woocommerce' ) ),
+			'icon'                => DISCHUB_WC_URL . 'assets/images/dischub-badge.svg',
+			'supports'            => array( 'products' ),
+			'supportedCurrencies' => array( 'USD', 'ZWG' ),
 		);
 	}
 }

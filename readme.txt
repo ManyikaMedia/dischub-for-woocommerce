@@ -1,9 +1,9 @@
 === DiscHub for WooCommerce ===
 Contributors: manyikamedia
 Tags: woocommerce, payment gateway, zimbabwe, ecocash, innbucks
-Requires at least: 5.8
-Tested up to: 6.7
-Requires PHP: 7.4
+Requires at least: 6.5
+Tested up to: 7.1
+Requires PHP: 8.1
 Stable tag: 1.0.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
@@ -21,7 +21,7 @@ Customers can pay using their EcoCash mobile number (triggering an instant USSD 
 * **InnBucks QR & Authorization Code**: Generates instant InnBucks payment codes and QR codes.
 * **Multi-Currency Support**: Native support for **USD** and **ZWG** (Zimbabwe Gold).
 * **Seamless On-Site Verification**: Real-time payment verification directly on the Order Received / Thank You page with zero unnecessary redirects.
-* **Instant Payment Notifications (IPN / Webhooks)**: Server-to-server webhook confirmation with direct status verification.
+* **Background Order Reconciliation**: Automatic WooCommerce Action Scheduler status checks (+2 min, +5 min, +15 min) ensure pending orders are verified even if a customer closes the browser before approving.
 * **HPOS & WooCommerce Blocks Compatible**: Fully compatible with WooCommerce High-Performance Order Storage (HPOS) and Cart & Checkout Blocks.
 * **Order Management Meta Box**: View DiscHub references, timestamps, and customer payment numbers with a 1-click status refresh button.
 * **Secure Debug Logging**: Optional debug logging to WooCommerce Status Logs.
@@ -32,7 +32,7 @@ This plugin integrates with the **DiscHub Payment Gateway API** provided by Disc
 
 * **Service Provider**: DiscHub (https://dischub.co.zw)
 * **Data Transmitted**: When a customer initiates a payment at checkout, the following information is sent to the DiscHub API:
-  * Merchant API Key and Merchant Account Email
+  * Merchant API Key, Merchant Account Email, and Store Name
   * WooCommerce Order Reference ID
   * Transaction Amount and Currency (USD or ZWG)
   * Selected Payment Method (EcoCash or InnBucks)
@@ -43,10 +43,9 @@ This plugin integrates with the **DiscHub Payment Gateway API** provided by Disc
 == Installation ==
 
 1. Upload the `dischub-for-woocommerce` folder to your `/wp-content/plugins/` directory, or upload the ZIP file through **Plugins > Add New > Upload Plugin** in your WordPress dashboard.
-2. Activate the plugin through the **Plugins** menu in WordPress.
+2. Activate the plugin through the **Plugins** menu in WordPress (requires WooCommerce 8.0+ and PHP 8.1+).
 3. Navigate to **WooCommerce > Settings > Payments > DiscHub (EcoCash & InnBucks)**.
-4. Enter your **DiscHub API Key** and **DiscHub Merchant Email** from your DiscHub merchant dashboard.
-5. Choose your environment mode (**Live mode** or **Test mode**) and save changes.
+4. Enter your **DiscHub API Key** and **DiscHub Merchant Email** from your DiscHub merchant dashboard and save changes.
 
 == Frequently Asked Questions ==
 
@@ -75,5 +74,5 @@ Yes, the plugin declares full compatibility with HPOS custom order tables.
 * Initial release of DiscHub for WooCommerce.
 * Support for EcoCash and InnBucks payment methods.
 * Multi-currency support for USD and ZWG.
-* Seamless on-site real-time order polling and webhook IPN handling.
+* Seamless on-site real-time order polling and Action Scheduler background reconciliation.
 * Full compatibility with WooCommerce Blocks and HPOS.
