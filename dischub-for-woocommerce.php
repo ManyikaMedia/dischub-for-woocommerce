@@ -3,7 +3,7 @@
  * Plugin Name:        DiscHub for WooCommerce
  * Plugin URI:         https://github.com/ManyikaMedia/dischub-for-woocommerce
  * Description:        Accept EcoCash and InnBucks payments seamlessly via DiscHub Payment Gateway on WooCommerce.
- * Version:            1.0.0
+ * Version:            1.1.0
  * Author:             Manyika Media
  * Author URI:         https://manyikamedia.co.zw
  * License:            GPLv2 or later
@@ -24,7 +24,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 // Global Plugin Constants.
-define( 'DISCHUB_WC_VERSION', '1.0.0' );
+define( 'DISCHUB_WC_VERSION', '1.1.0' );
 define( 'DISCHUB_WC_FILE', __FILE__ );
 define( 'DISCHUB_WC_PATH', plugin_dir_path( __FILE__ ) );
 define( 'DISCHUB_WC_URL', plugin_dir_url( __FILE__ ) );
@@ -179,6 +179,28 @@ function dischub_wc_handle_reconcile_pending_order( $order_id ) {
 
 	$result = $gateway->api->check_payment_status( $dischub_order_id );
 	if ( ! empty( $result['success'] ) && in_array( $result['status'] ?? '', array( 'success', 'pending', 'failed' ), true ) ) {
+		if ( 'pending' === $result['status'] ) {
+			$initiated_at = absint( $order->get_meta( '_dischub_initiated_at' ) );
+			if ( ! $initiated_at ) {
+				$date_created = $order->get_date_created();
+				$initiated_at = $date_created ? $date_created->getTimestamp() : 0;
+			}
+
+			if ( $initiated_at > 0 && ( time() - $initiated_at ) >= ( 14 * MINUTE_IN_SECONDS ) ) {
+				$timeout_message = __( 'DiscHub payment timed out after 15 minutes without confirmation.', 'dischub-for-woocommerce' );
+				$gateway->update_order_payment_status(
+					$order,
+					'failed',
+					$dischub_order_id,
+					array(
+						'status_reason' => __( 'Payment timed out after 15 minutes without confirmation.', 'dischub-for-woocommerce' ),
+						'failure_note'  => $timeout_message,
+					)
+				);
+				return;
+			}
+		}
+
 		$gateway->update_order_payment_status( $order, $result['status'], $dischub_order_id, $result['data'] ?? array() );
 	}
 }

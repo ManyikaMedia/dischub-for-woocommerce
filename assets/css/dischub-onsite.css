@@ -170,6 +170,11 @@
 	margin: 16px 0;
 }
 
+.dischub-countdown-wrapper.is-failed {
+	background: #fef2f2;
+	border-color: #fecaca;
+}
+
 .dischub-progress-bar {
 	width: 100%;
 	height: 6px;
@@ -333,4 +338,39 @@
 	text-align: center;
 	color: #b91c1c;
 	margin: 20px 0;
+}
+
+/* Checkout & Order-Pay Place Order Processing Feedback */
+.dischub-btn-processing {
+	display: inline-flex !important;
+	align-items: center;
+	justify-content: center;
+	gap: 8px;
+	opacity: 0.92 !important;
+	cursor: wait !important;
+}
+
+.dischub-btn-spinner {
+	width: 16px;
+	height: 16px;
+	border: 2px solid currentColor;
+	border-right-color: transparent;
+	border-radius: 50%;
+	display: inline-block;
+	flex-shrink: 0;
+	animation: dischub-spin 0.75s linear infinite;
+	vertical-align: middle;
+}
+
+.dischub-input-spinner {
+	margin-left: 8px;
+	color: #0d6efd;
+}
+
+.dischub-btn-label {
+	display: inline;
+}
+
+form.checkout.dischub-checkout-processing > .blockUI.blockOverlay {
+	opacity: 0.32 !important;
 }

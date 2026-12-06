@@ -274,7 +274,9 @@ class WC_Gateway_Dischub extends WC_Payment_Gateway {
 						'failed'           => __( 'Payment Failed or Timed Out. Please try again.', 'dischub-for-woocommerce' ),
 						/* translators: %s: Failure reason from DiscHub */
 						'failedWithReason' => __( 'Payment Failed: %s', 'dischub-for-woocommerce' ),
+						'timedOut'         => __( "Payment timed out or was not approved in time. Please try again, or click 'Check Status Again' if you just approved the prompt.", 'dischub-for-woocommerce' ),
 						'retryBtn'         => __( 'Try Paying Again', 'dischub-for-woocommerce' ),
+						'checkAgainBtn'    => __( 'Check Status Again', 'dischub-for-woocommerce' ),
 						'waitingNextCheck' => __( 'Waiting for mobile approval. Next check in:', 'dischub-for-woocommerce' ),
 						'retryingIn'       => __( 'Retrying in:', 'dischub-for-woocommerce' ),
 						'stillWaiting'     => __( 'Still waiting for approval. Please click the button below to verify.', 'dischub-for-woocommerce' ),
@@ -306,7 +308,7 @@ class WC_Gateway_Dischub extends WC_Payment_Gateway {
 			return;
 		}
 
-		// 3. Classic Checkout & form-pay.php (scoped radio button alignment styles).
+		// 3. Classic Checkout & form-pay.php (scoped radio button alignment styles + instant processing feedback).
 		$is_form_pay         = is_wc_endpoint_url( 'order-pay' ) && isset( $_GET['pay_for_order'] );
 		$is_classic_checkout = function_exists( 'is_checkout' ) && is_checkout();
 
@@ -316,6 +318,26 @@ class WC_Gateway_Dischub extends WC_Payment_Gateway {
 				DISCHUB_WC_URL . 'assets/css/dischub-onsite.css',
 				array(),
 				DISCHUB_WC_VERSION
+			);
+
+			wp_enqueue_script(
+				'dischub-checkout-js',
+				DISCHUB_WC_URL . 'assets/js/dischub-checkout.js',
+				array(),
+				DISCHUB_WC_VERSION,
+				true
+			);
+
+			wp_localize_script(
+				'dischub-checkout-js',
+				'dischubCheckoutConfig',
+				array(
+					'i18n' => array(
+						'sendingEcocash'    => __( 'Sending EcoCash Prompt...', 'dischub-for-woocommerce' ),
+						'sendingInnbucks'   => __( 'Generating InnBucks Code...', 'dischub-for-woocommerce' ),
+						'processingGeneric' => __( 'Initiating DiscHub Payment...', 'dischub-for-woocommerce' ),
+					),
+				)
 			);
 		}
 	}
@@ -615,6 +637,7 @@ class WC_Gateway_Dischub extends WC_Payment_Gateway {
 		$order->update_meta_data( '_dischub_order_id', $dischub_order_id );
 		$order->update_meta_data( '_dischub_method', $selected_method );
 		$order->update_meta_data( '_dischub_status', 'pending' );
+		$order->update_meta_data( '_dischub_initiated_at', time() );
 		$order->update_meta_data( '_dischub_sender_phone', $sender_phone );
 
 		if ( '' === trim( (string) $order->get_billing_phone() ) ) {
@@ -864,13 +887,13 @@ class WC_Gateway_Dischub extends WC_Payment_Gateway {
 				<?php endif; ?>
 
 				<!-- Countdown & Auto-Check Bar -->
-				<div class="dischub-countdown-wrapper">
+				<div id="dischub-countdown-wrapper" class="dischub-countdown-wrapper">
 					<div class="dischub-polling-status" role="status" aria-live="polite">
 						<span class="dischub-spinner" id="dischub-spinner-icon" aria-hidden="true"></span>
 						<span id="dischub-status-label"><?php esc_html_e( 'Checking for payment confirmation in:', 'dischub-for-woocommerce' ); ?></span>
 						<strong id="dischub-countdown-sec" style="font-size:1.15rem; color:#0d6efd; margin-left:4px;">15s</strong>
 					</div>
-					<div class="dischub-progress-bar">
+					<div id="dischub-progress-bar" class="dischub-progress-bar">
 						<div id="dischub-progress-fill" class="dischub-progress-fill"></div>
 					</div>
 				</div>
@@ -1229,7 +1252,10 @@ class WC_Gateway_Dischub extends WC_Payment_Gateway {
 						$fresh_order->save();
 					}
 
-					if ( '' !== $status_reason ) {
+					$failure_note = sanitize_text_field( (string) ( $data['failure_note'] ?? '' ) );
+					if ( '' !== $failure_note ) {
+						$note = $failure_note;
+					} elseif ( '' !== $status_reason ) {
 						$note = sprintf(
 							/* translators: 1: DiscHub Order ID, 2: Failure reason */
 							__( 'DiscHub: Payment failed for transaction reference %1$s. Reason: %2$s', 'dischub-for-woocommerce' ),

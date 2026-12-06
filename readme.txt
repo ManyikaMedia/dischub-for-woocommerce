@@ -4,7 +4,7 @@ Tags: woocommerce, payment gateway, zimbabwe, ecocash, innbucks
 Requires at least: 6.5
 Tested up to: 7.1
 Requires PHP: 8.1
-Stable tag: 1.0.0
+Stable tag: 1.1.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -69,6 +69,12 @@ Yes, the plugin declares full compatibility with HPOS custom order tables.
 4. On-site payment confirmation and real-time approval status on the Thank You page.
 
 == Changelog ==
+
+= 1.1.0 =
+* Moved waiting and real-time polling screen to WooCommerce's order-pay receipt page (`woocommerce_receipt_dischub`) and kept Thank You (`order-received`) clean until paid.
+* Added instant client-side processing feedback and spinner on `#place_order` during EcoCash/InnBucks initialization.
+* Fixed Classic Checkout and `order-pay` radio button alignment with scoped CSS.
+* Hardened security, WooCommerce 11.3.1 / Blocks / HPOS compatibility, atomic locking, and Action Scheduler background reconciliation.
 
 = 1.0.0 =
 * Initial release of DiscHub for WooCommerce.

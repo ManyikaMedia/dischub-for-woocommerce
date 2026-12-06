@@ -1,6 +1,6 @@
 /**
  * DiscHub On-Site Polling & Verification Script
- * Features visual countdown and automatic real-time status verification for EcoCash & InnBucks.
+ * Features a 3-check schedule (15s, +8s, +8s) and real-time verification for EcoCash & InnBucks.
  */
 
 ( function() {
@@ -21,10 +21,11 @@
 				onHold: 'Payment received and placed on hold for verification. Redirecting...',
 				failed: 'Payment Failed or Timed Out. Please try again.',
 				failedWithReason: 'Payment Failed: %s',
+				timedOut: "Payment timed out or was not approved in time. Please try again, or click 'Check Status Again' if you just approved the prompt.",
 				retryBtn: 'Try Paying Again',
+				checkAgainBtn: 'Check Status Again',
 				waitingNextCheck: 'Waiting for mobile approval. Next check in:',
 				retryingIn: 'Retrying in:',
-				stillWaiting: 'Still waiting for approval. Please click the button below to verify.',
 				networkError: 'Connection error while checking status. Retrying in:',
 			},
 			config.i18n || {}
@@ -37,8 +38,10 @@
 		const returnUrl = config.returnUrl || widget.dataset.returnUrl || '';
 		const payUrl = config.payUrl || widget.dataset.payUrl || config.retryUrl || widget.dataset.retryUrl || '';
 
+		const countdownWrapper = document.getElementById( 'dischub-countdown-wrapper' );
 		const statusLabel = document.getElementById( 'dischub-status-label' );
 		const countdownSec = document.getElementById( 'dischub-countdown-sec' );
+		const progressBar = document.getElementById( 'dischub-progress-bar' ) || document.querySelector( '.dischub-progress-bar' );
 		const progressFill = document.getElementById( 'dischub-progress-fill' );
 		const spinner = document.getElementById( 'dischub-spinner-icon' );
 		const checkBtn = document.getElementById( 'dischub-manual-check-btn' );
@@ -46,13 +49,14 @@
 		const retryWrap = document.getElementById( 'dischub-retry-wrap' );
 		const retryBtn = document.getElementById( 'dischub-retry-btn' );
 
+		const pollDelays = [ 15, 8, 8 ];
+		let autoPollIndex = 0;
+		let autoPollingStopped = false;
 		let isChecking = false;
 		let isFinalized = false;
-		let totalSeconds = 15;
-		let remainingSeconds = 15;
+		let totalSeconds = pollDelays[ 0 ];
+		let remainingSeconds = pollDelays[ 0 ];
 		let timerInterval = null;
-		let attempts = 0;
-		const maxChecks = 60;
 
 		function setStatusText( text, stateClass ) {
 			if ( ! statusLabel ) {
@@ -67,6 +71,7 @@
 
 		function finalizeUI() {
 			isFinalized = true;
+			autoPollingStopped = true;
 			if ( timerInterval ) {
 				clearInterval( timerInterval );
 			}
@@ -84,6 +89,51 @@
 			}
 		}
 
+		function enterTimeoutState() {
+			autoPollingStopped = true;
+			if ( timerInterval ) {
+				clearInterval( timerInterval );
+			}
+			if ( spinner ) {
+				spinner.hidden = true;
+			}
+			if ( countdownSec ) {
+				countdownSec.textContent = '';
+				countdownSec.style.display = 'none';
+			}
+			if ( progressBar ) {
+				progressBar.hidden = true;
+			}
+			if ( progressFill ) {
+				progressFill.classList.add( 'is-failed' );
+				progressFill.style.width = '100%';
+			}
+			if ( countdownWrapper ) {
+				countdownWrapper.classList.add( 'is-failed' );
+			}
+
+			setStatusText( i18n.timedOut, 'dischub-status-failed' );
+
+			if ( retryBtn ) {
+				if ( payUrl ) {
+					retryBtn.href = payUrl;
+				}
+				retryBtn.textContent = i18n.retryBtn;
+			}
+			if ( retryWrap ) {
+				retryWrap.hidden = false;
+			}
+
+			if ( checkWrap ) {
+				checkWrap.hidden = false;
+			}
+			if ( checkBtn ) {
+				checkBtn.hidden = false;
+				checkBtn.disabled = false;
+				checkBtn.textContent = i18n.checkAgainBtn;
+			}
+		}
+
 		function updateTimerUI() {
 			if ( countdownSec ) {
 				countdownSec.style.display = 'inline';
@@ -96,11 +146,17 @@
 		}
 
 		function startCountdown( seconds ) {
-			if ( isFinalized ) {
+			if ( isFinalized || autoPollingStopped ) {
 				return;
 			}
 			if ( timerInterval ) {
 				clearInterval( timerInterval );
+			}
+			if ( progressBar ) {
+				progressBar.hidden = false;
+			}
+			if ( spinner ) {
+				spinner.hidden = false;
 			}
 			totalSeconds = seconds;
 			remainingSeconds = seconds;
@@ -112,20 +168,43 @@
 
 				if ( remainingSeconds <= 0 ) {
 					clearInterval( timerInterval );
-					checkStatus();
+					checkStatus( true );
 				}
 			}, 1000 );
 		}
 
-		function checkStatus() {
+		function handlePendingOrError( statusMessage ) {
+			if ( autoPollingStopped || autoPollIndex >= pollDelays.length ) {
+				enterTimeoutState();
+				return;
+			}
+
+			if ( checkBtn ) {
+				checkBtn.disabled = false;
+				checkBtn.textContent = i18n.manualCheckBtn;
+			}
+			setStatusText( statusMessage );
+			startCountdown( pollDelays[ autoPollIndex ] );
+		}
+
+		function checkStatus( isAuto ) {
 			if ( isChecking || isFinalized ) {
 				return;
 			}
 			isChecking = true;
-			attempts++;
+
+			if ( isAuto ) {
+				autoPollIndex++;
+			}
 
 			if ( timerInterval ) {
 				clearInterval( timerInterval );
+			}
+			if ( countdownWrapper ) {
+				countdownWrapper.classList.remove( 'is-failed' );
+			}
+			if ( spinner ) {
+				spinner.hidden = false;
 			}
 
 			setStatusText( i18n.verifying );
@@ -163,18 +242,20 @@
 				} )
 				.then( ( { httpStatus, payload: res } ) => {
 					isChecking = false;
-					if ( checkBtn ) {
-						checkBtn.disabled = false;
-						checkBtn.textContent = i18n.manualCheckBtn;
-					}
 
 					if ( 401 === httpStatus || 403 === httpStatus ) {
 						finalizeUI();
 						const authError = ( res && res.data && res.data.error ) ? String( res.data.error ) : i18n.failed;
 						setStatusText( authError, 'dischub-status-failed' );
+						if ( progressBar ) {
+							progressBar.hidden = true;
+						}
 						if ( progressFill ) {
 							progressFill.classList.add( 'is-failed' );
 							progressFill.style.width = '100%';
+						}
+						if ( countdownWrapper ) {
+							countdownWrapper.classList.add( 'is-failed' );
 						}
 						return;
 					}
@@ -226,9 +307,15 @@
 								? i18n.failedWithReason.replace( '%s', reason )
 								: i18n.failed;
 							setStatusText( failedMsg, 'dischub-status-failed' );
+							if ( progressBar ) {
+								progressBar.hidden = true;
+							}
 							if ( progressFill ) {
 								progressFill.classList.add( 'is-failed' );
 								progressFill.style.width = '100%';
+							}
+							if ( countdownWrapper ) {
+								countdownWrapper.classList.add( 'is-failed' );
 							}
 							if ( retryBtn ) {
 								if ( payUrl ) {
@@ -243,38 +330,22 @@
 						}
 					}
 
-					if ( res && ! res.success && res.data && res.data.error ) {
-						setStatusText( res.data.error + ' ' + i18n.retryingIn );
-					} else {
-						setStatusText( i18n.waitingNextCheck );
-					}
-
-					if ( attempts < maxChecks ) {
-						startCountdown( 8 );
-					} else {
-						setStatusText( i18n.stillWaiting );
-					}
+					const message = ( res && ! res.success && res.data && res.data.error )
+						? res.data.error + ' ' + i18n.retryingIn
+						: i18n.waitingNextCheck;
+					handlePendingOrError( message );
 				} )
 				.catch( () => {
 					isChecking = false;
-					if ( checkBtn ) {
-						checkBtn.disabled = false;
-						checkBtn.textContent = i18n.manualCheckBtn;
-					}
-					if ( attempts < maxChecks ) {
-						setStatusText( i18n.networkError );
-						startCountdown( 8 );
-					} else {
-						setStatusText( i18n.stillWaiting );
-					}
+					handlePendingOrError( i18n.networkError );
 				} );
 		}
 
-		// Initial countdown (15 seconds).
+		// Initial countdown (Check 1 at 15s, Check 2 at +8s, Check 3 at +8s).
 		setStatusText( i18n.checkingIn );
-		startCountdown( 15 );
+		startCountdown( pollDelays[ 0 ] );
 
-		// Manual check button.
+		// Manual check button performs a one-off check without restarting automatic polling.
 		if ( checkBtn ) {
 			checkBtn.addEventListener( 'click', function( e ) {
 				e.preventDefault();
@@ -284,7 +355,7 @@
 				if ( timerInterval ) {
 					clearInterval( timerInterval );
 				}
-				checkStatus();
+				checkStatus( false );
 			} );
 		}
 	} );
